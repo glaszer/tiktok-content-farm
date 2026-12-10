@@ -2,7 +2,7 @@ import hashlib
 import json
 import re
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from providers.base import TextGenerationRequest
 from providers.router import ModelRouter
@@ -106,6 +106,8 @@ def _extract_json_object(raw_text: str) -> dict:
         brace_end = cleaned.rfind("}")
         if brace_start != -1 and brace_end != -1:
             cleaned = cleaned[brace_start : brace_end + 1]
+
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
     return json.loads(cleaned)
 
 
@@ -122,16 +124,17 @@ class EditorialEngine:
         model: str = "claude-sonnet-5",
     ) -> TikTokScriptPayload:
         system_prompt = (
-            "You are a viral short-form TikTok director. Output ONLY valid JSON matching the exact schema. "
+            "You are a viral short-form TikTok director. Output ONLY valid RFC 8259 JSON matching the exact schema. "
+            "Never put unescaped double quotes inside JSON string values (use apostrophes instead). "
             "Girls characters must strictly be fictional adults (21+). Animals must be safe, zero harm. "
             "In image_prompt, describe clean, wholesome, safe photographic scenes (avoid words like weapon, attack, laser beam, explosion, alien invasion, horror, scream, blood). "
             "Write punchy, high-retention 15-20s vertical scripts with 4 distinct visual scenes."
         )
-        user_prompt = f"""
+        base_prompt = f"""
 Create a TikTok video script in English for niche='{niche}' about topic: "{topic}".
 Main recurring character: {character_name} ({character_prompt}).
 
-Return ONLY raw JSON with this exact structure:
+Return ONLY raw valid JSON (no markdown, no comments, no unescaped quotes inside values):
 {{
   "niche": "{niche}",
   "format": "CuteFunnyMoment",
@@ -164,15 +167,29 @@ Return ONLY raw JSON with this exact structure:
 }}
 Provide 4 scenes totaling ~16 seconds. camera_movement must be one of: zoom_in, zoom_out, pan_left, pan_right.
 """
-        resp = await self._router.run_text(
-            TextGenerationRequest(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-                model=model,
-                max_tokens=2200,
-                temperature=0.75,
-            ),
-            scope=niche,
-        )
-        parsed = _extract_json_object(resp.text)
-        return TikTokScriptPayload.model_validate(parsed)
+        prompt_to_send = base_prompt
+        last_error: Exception | None = None
+
+        for attempt in range(1, 4):
+            resp = await self._router.run_text(
+                TextGenerationRequest(
+                    prompt=prompt_to_send,
+                    system_prompt=system_prompt,
+                    model=model if attempt < 3 else "claude-haiku-4-5",
+                    max_tokens=2400,
+                    temperature=0.4 if attempt == 1 else 0.15,
+                ),
+                scope=niche,
+            )
+            try:
+                parsed = _extract_json_object(resp.text)
+                return TikTokScriptPayload.model_validate(parsed)
+            except (json.JSONDecodeError, ValidationError) as err:
+                last_error = err
+                print(f"  [script retry {attempt}/3] JSON/schema parse error: {err}")
+                prompt_to_send = (
+                    f"Your previous output had a JSON/schema error: {err}.\n"
+                    f"Fix all syntax/escaping issues and return ONLY valid JSON for the same request:\n{resp.text[:3500]}"
+                )
+
+        raise last_error or RuntimeError("Failed to generate valid script JSON.")
