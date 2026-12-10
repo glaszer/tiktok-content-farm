@@ -12,33 +12,17 @@ function generateSyntheticAssets(workDir) {
     { name: "scene_2.png", color: "#312E81" },
     { name: "scene_3.png", color: "#064E3B" },
   ];
-
   for (const scene of scenes) {
-    const outPath = path.join(workDir, scene.name);
     execFileSync("ffmpeg", [
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      `color=c=${scene.color}:s=1080x1920:d=1`,
-      "-vf",
-      "drawbox=x=120:y=420:w=840:h=900:color=white@0.12:t=fill",
-      "-frames:v",
-      "1",
-      outPath,
+      "-y", "-f", "lavfi", "-i", `color=c=${scene.color}:s=1080x1920:d=1`,
+      "-vf", "drawbox=x=120:y=420:w=840:h=900:color=white@0.12:t=fill",
+      "-frames:v", "1", path.join(workDir, scene.name),
     ]);
   }
-
-  const audioPath = path.join(workDir, "bgm_test.wav");
   execFileSync("ffmpeg", [
-    "-y",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:duration=9",
-    "-af",
-    "volume=0.25,afade=t=in:st=0:d=0.3,afade=t=out:st=8.4:d=0.6",
-    audioPath,
+    "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=9",
+    "-af", "volume=0.25,afade=t=in:st=0:d=0.3,afade=t=out:st=8.4:d=0.6",
+    path.join(workDir, "bgm_test.wav"),
   ]);
   return workDir;
 }
@@ -66,6 +50,9 @@ function startStaticAssetServer(rootDir) {
 function rewriteLocalUrls(props, storageRoot, baseUrl) {
   const toUrl = (val) => {
     if (!val || val.startsWith("http://") || val.startsWith("https://")) return val;
+    if (val.startsWith("/storage/")) {
+      return `${baseUrl}/${val.slice("/storage/".length)}`;
+    }
     const rel = path.relative(path.resolve(storageRoot), path.resolve(val)).replace(/\\/g, "/");
     return `${baseUrl}/${rel}`;
   };
@@ -81,13 +68,30 @@ function rewriteLocalUrls(props, storageRoot, baseUrl) {
   };
 }
 
+function resolveBrowserExecutable() {
+  const candidates = [
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    "/usr/bin/chromium",
+    "/usr/bin/google-chrome",
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
 async function main() {
   const isSmokeTest = process.argv.includes("--test");
+  const compIdx = process.argv.indexOf("--comp");
+  const compId = compIdx !== -1 && process.argv[compIdx + 1] ? process.argv[compIdx + 1] : "TikTokVertical9x16";
+
   const storageRoot = process.env.STORAGE_ROOT || "/storage";
   const outputDir = path.join(storageRoot, "renders");
   fs.mkdirSync(outputDir, { recursive: true });
 
-  const workDir = path.join(storageRoot, "work_phase2_test");
+  const workDir = path.join(storageRoot, "work_remotion_render");
+  fs.mkdirSync(workDir, { recursive: true });
+
   let inputProps;
   let finalMp4Path;
   let assetServer = null;
@@ -97,17 +101,17 @@ async function main() {
       generateSyntheticAssets(workDir);
       assetServer = await startStaticAssetServer(workDir);
       inputProps = {
-        templateId: "TransformationBeforeAfter",
-        hookText: "Phase 2 Deterministic 9:16 Smoke Test",
+        templateId: "CuteFunnyMoment",
+        hookText: "Phase 2 Remotion Studio Test",
         niche: "animals",
         scenes: [
-          { sceneId: "s1", imageUrl: `${assetServer.baseUrl}/scene_1.png`, durationSec: 3, motionPreset: "zoom_in", captionLine: "BEFORE" },
-          { sceneId: "s2", imageUrl: `${assetServer.baseUrl}/scene_2.png`, durationSec: 3, motionPreset: "pan_left", captionLine: "PROCESS" },
-          { sceneId: "s3", imageUrl: `${assetServer.baseUrl}/scene_3.png`, durationSec: 3, motionPreset: "zoom_out", captionLine: "AFTER" },
+          { sceneId: "s1", imageUrl: `${assetServer.baseUrl}/scene_1.png`, durationSec: 3, motionPreset: "zoom_in" },
+          { sceneId: "s2", imageUrl: `${assetServer.baseUrl}/scene_2.png`, durationSec: 3, motionPreset: "pan_left" },
+          { sceneId: "s3", imageUrl: `${assetServer.baseUrl}/scene_3.png`, durationSec: 3, motionPreset: "zoom_out" },
         ],
         subtitles: [
-          { text: "Zero AI dollars spent.", startSec: 0.4, endSec: 2.8 },
-          { text: "Remotion + FFmpeg", startSec: 3.1, endSec: 5.8 },
+          { text: "Studio captions popping.", startSec: 0.3, endSec: 2.8 },
+          { text: "Remotion Spring Motion", startSec: 3.1, endSec: 5.8 },
           { text: "1080x1920 Verified!", startSec: 6.1, endSec: 8.7 },
         ],
         audioUrl: `${assetServer.baseUrl}/bgm_test.wav`,
@@ -120,23 +124,28 @@ async function main() {
         throw new Error("Pass --test or --props <path-to-json>");
       }
       const outArgIdx = process.argv.indexOf("--out");
-      const rawProps = JSON.parse(fs.readFileSync(process.argv[propsArgIdx + 1], "utf-8"));
+      const rawPropsPath = process.argv[propsArgIdx + 1].startsWith("/storage/")
+        ? path.join(storageRoot, process.argv[propsArgIdx + 1].slice("/storage/".length))
+        : process.argv[propsArgIdx + 1];
+
+      const rawProps = JSON.parse(fs.readFileSync(rawPropsPath, "utf-8"));
       assetServer = await startStaticAssetServer(storageRoot);
       inputProps = rewriteLocalUrls(rawProps, storageRoot, assetServer.baseUrl);
       finalMp4Path = outArgIdx !== -1 && process.argv[outArgIdx + 1]
-        ? process.argv[outArgIdx + 1]
+        ? (process.argv[outArgIdx + 1].startsWith("/storage/")
+            ? path.join(storageRoot, process.argv[outArgIdx + 1].slice("/storage/".length))
+            : process.argv[outArgIdx + 1])
         : path.join(outputDir, `${Date.now()}_render.mp4`);
     }
 
     fs.mkdirSync(path.dirname(finalMp4Path), { recursive: true });
-    fs.mkdirSync(workDir, { recursive: true });
     const rawMp4Path = path.join(workDir, `raw_${Date.now()}.mp4`);
     const serveUrl = path.resolve("./build");
-    const browserExecutable = process.env.PUPPETEER_EXECUTABLE_PATH || "/usr/bin/chromium";
+    const browserExecutable = resolveBrowserExecutable();
 
     const composition = await selectComposition({
       serveUrl,
-      id: "TikTokVertical9x16",
+      id: compId,
       inputProps,
       browserExecutable,
     });
@@ -148,38 +157,20 @@ async function main() {
       outputLocation: rawMp4Path,
       inputProps,
       browserExecutable,
-      concurrency: 1,
+      concurrency: 2,
     });
 
     execFileSync("ffmpeg", [
-      "-y",
-      "-i",
-      rawMp4Path,
-      "-c:v",
-      "libx264",
-      "-pix_fmt",
-      "yuv420p",
-      "-preset",
-      "medium",
-      "-crf",
-      "21",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "192k",
-      "-af",
-      "loudnorm=I=-14:TP=-1.5:LRA=11",
-      "-movflags",
-      "+faststart",
-      finalMp4Path,
+      "-y", "-i", rawMp4Path,
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "18",
+      "-c:a", "aac", "-b:a", "192k", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+      "-movflags", "+faststart", finalMp4Path,
     ]);
 
     const validationReport = validateRenderedMp4(finalMp4Path);
-    console.log(JSON.stringify({ status: "ok", output: finalMp4Path, validation: validationReport }, null, 2));
+    console.log(JSON.stringify({ status: "ok", engine: "remotion_studio", output: finalMp4Path, validation: validationReport }, null, 2));
   } finally {
-    if (assetServer) {
-      assetServer.server.close();
-    }
+    if (assetServer) assetServer.server.close();
   }
 }
 

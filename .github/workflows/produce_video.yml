@@ -54,12 +54,16 @@ jobs:
           docker compose exec -T -e PYTHONPATH=/app control-plane \
             python scripts/generate_first_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
 
-      - name: Render 9:16 MP4 via native FFmpeg 2.5D
+      - name: Render 9:16 MP4 via Remotion Studio
         run: |
           docker compose --profile workers stop kokoro-tts
           sudo chmod -R 777 local_storage
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
-          STORAGE_ROOT="$PWD/local_storage" node video-engine/ffmpeg/render_fast.mjs \
+          cd video-engine/remotion
+          npm install --no-audit --no-fund
+          npm run build
+          STORAGE_ROOT="$GITHUB_WORKSPACE/local_storage" node render.mjs \
+            --comp TikTokVertical9x16 \
             --props /storage/jobs/first_ai_run/props.json \
             --out /storage/renders/cloud_video.mp4
 
