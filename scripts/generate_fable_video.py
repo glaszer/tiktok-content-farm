@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -43,8 +44,8 @@ def extract_tsx(raw: str) -> str:
 async def main() -> int:
     niche = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("girls", "animals") else "animals"
     topic = sys.argv[2] if len(sys.argv) > 2 else "Why cats stare at empty corners at 3 AM"
-    storage_root = Path("/storage")
-    remotion_dir = Path("/app/video-engine/remotion")
+    storage_root = Path(os.getenv("STORAGE_ROOT", "/storage")).resolve()
+    remotion_dir = Path(os.getenv("REMOTION_DIR", "/app/video-engine/remotion")).resolve()
 
     settings = get_settings()
     if not settings.triklz27_api_key:

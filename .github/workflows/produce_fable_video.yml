@@ -21,26 +21,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create .env from GitHub Secrets
-        run: |
-          cat << 'EOF' > .env
-          APP_ENV=production
-          DATABASE_URL=postgresql://spud:spud_local_pass@postgres:5432/tiktok_farm
-          ALLOW_PAID_REQUESTS=false
-          TRIKLZ27_BASE_URL=https://triklz27.ru/v1
-          TRIKLZ27_API_KEY=${{ secrets.TRIKLZ27_API_KEY }}
-          KOKORO_BASE_URL=http://kokoro-tts:8880
-          EOF
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: Install Remotion deps on runner for TSX typecheck
+      - name: Install Python and Remotion dependencies
         run: |
+          pip install --no-cache-dir -e .
           cd video-engine/remotion
           npm install --no-audit --no-fund
 
-      - name: Start Postgres, Control Plane, and Kokoro TTS
+      - name: Start Postgres and Kokoro TTS
         run: |
           mkdir -p local_storage
-          docker compose up -d postgres control-plane
+          docker compose up -d postgres
           docker compose --profile workers up -d kokoro-tts
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:8880/v1/models >/dev/null; then
@@ -51,23 +46,21 @@ jobs:
           done
 
       - name: Generate Fable-5.2 Script, Voiceover & Custom Remotion TSX
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          STORAGE_ROOT: ${{ github.workspace }}/local_storage
+          REMOTION_DIR: ${{ github.workspace }}/video-engine/remotion
+          DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
+          ALLOW_PAID_REQUESTS: "false"
+          TRIKLZ27_BASE_URL: https://triklz27.ru/v1
+          TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+          KOKORO_BASE_URL: http://127.0.0.1:8880
         run: |
-          docker run --rm --network container:tcf_control_plane \
-            -e PYTHONPATH=/app \
-            -e DATABASE_URL=postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm \
-            -e TRIKLZ27_BASE_URL=https://triklz27.ru/v1 \
-            -e TRIKLZ27_API_KEY="${{ secrets.TRIKLZ27_API_KEY }}" \
-            -e KOKORO_BASE_URL=http://127.0.0.1:8880 \
-            -v "$PWD:/app" \
-            -v "$PWD/local_storage:/storage" \
-            -w /app \
-            public.ecr.aws/docker/library/node:22-bookworm-slim \
-            bash -c "apt-get update && apt-get install -y --no-install-recommends python3 python3-pip && pip3 install --break-system-packages --no-cache-dir -e . && python3 scripts/generate_fable_video.py '${{ inputs.niche }}' '${{ inputs.topic }}'"
+          python scripts/generate_fable_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
 
       - name: Build and Render FableCustom9x16 via Remotion
         run: |
           docker compose --profile workers stop kokoro-tts
-          sudo chmod -R 777 local_storage
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
           cd video-engine/remotion
           npm run build
