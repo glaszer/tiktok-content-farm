@@ -1,0 +1,21 @@
+name: Inspect OpenMotion Structure
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Shallow clone OpenMotion without LFS media
+        run: |
+          git -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.required=false \
+            clone --depth 1 --single-branch --branch main https://github.com/nexu-io/openmotion.git /tmp/openmotion
+          cd /tmp/openmotion
+          echo "=== package.json scripts ==="
+          node -e "const p=require('./package.json'); console.log(JSON.stringify({name:p.name, scripts:p.scripts, deps:Object.keys(p.dependencies||{})}, null, 2));"
+          echo "=== Top-level templates & skills ==="
+          ls -la templates/ 2>/dev/null | head -n 40 || true
+          ls -la template-library/ 2>/dev/null | head -n 40 || true
+          ls -la skills/ 2>/dev/null | head -n 40 || true
+          find . -maxdepth 3 -name "MOTION.md" -o -name "Motion.md" | head -n 30
