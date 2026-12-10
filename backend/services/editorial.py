@@ -171,67 +171,32 @@ class EditorialEngine:
         character_name: str,
         character_prompt: str,
         topic: str,
-        model: str = "claude-sonnet-5",
+        model: str = "claude-haiku-4-5",
     ) -> TikTokScriptPayload:
         system_prompt = (
-            "You are a viral short-form TikTok director. Output ONLY valid single-line-escaped JSON matching the exact schema. "
-            "Never put raw newlines or unescaped double quotes inside JSON string values. "
-            "Girls characters must strictly be fictional adults (21+). Animals must be safe, zero harm. "
-            "In image_prompt, describe clean, wholesome, safe photographic scenes (avoid words like weapon, attack, laser beam, explosion, alien invasion, horror, scream, blood). "
-            "Write punchy, high-retention 15-20s vertical scripts with 4 distinct visual scenes."
+            "TikTok scriptwriter. Output ONLY compact valid JSON (no markdown, no unescaped double quotes). "
+            "Girls=fictional adults 21+. Animals=safe, zero harm. Keep image_prompt clean/wholesome."
         )
-        base_prompt = f"""
-Create a TikTok video script in English for niche="{niche}" about topic: "{topic}".
-Main recurring character: {character_name} ({character_prompt}).
-
-Return ONLY raw valid JSON with these EXACT keys:
-{{
-  "niche": "{niche}",
-  "format": "CuteFunnyMoment",
-  "title": "short title",
-  "hook": "3-word to 8-word scroll-stopping hook",
-  "alt_hooks": ["alt hook 1", "alt hook 2"],
-  "duration_seconds": 16,
-  "scenes": [
-    {{
-      "scene_id": "scene_1",
-      "start_time": 0,
-      "end_time": 4,
-      "visual_description": "description",
-      "character_reference": "{character_name}",
-      "camera_movement": "zoom_in",
-      "action": "what happens",
-      "lighting": "warm evening light",
-      "environment": "cozy room",
-      "image_prompt": "detailed vertical 9:16 cozy cinematic photo keeping {character_name} exact look",
-      "video_prompt": "motion description",
-      "audio_instructions": "soft chime",
-      "transition": "cut",
-      "spoken_line": "Short sentence spoken in this scene."
-    }}
-  ],
-  "voiceover": "Full combined narration text across all scenes.",
-  "caption": "TikTok caption text",
-  "hashtags": ["#cat", "#storytime", "#fyp"],
-  "ai_disclosure_required": true
-}}
-Provide 4 scenes totaling ~16 seconds. camera_movement must be one of: zoom_in, zoom_out, pan_left, pan_right.
-"""
-        models_to_try = [model, "gpt-6.2-sol", "claude-haiku-4-5"]
+        base_prompt = (
+            f'Topic: "{topic}". Niche: "{niche}". Character: {character_name} ({character_prompt}).\n'
+            'JSON schema: {"niche":"' + niche + '","format":"CuteFunnyMoment","title":"...","hook":"4-7 word hook",'
+            '"alt_hooks":["h1","h2"],"duration_seconds":16,"scenes":[{"scene_id":"scene_1","start_time":0,"end_time":4,'
+            '"camera_movement":"zoom_in","action":"short action","image_prompt":"vertical 9:16 cozy photo of '
+            + character_name + '","spoken_line":"punchy 1-sentence line"}],"voiceover":"all spoken_lines combined",'
+            '"caption":"short caption","hashtags":["#fyp","#viral"],"ai_disclosure_required":true}\n'
+            'Return 4 scenes (~16s total). camera_movement in [zoom_in,zoom_out,pan_left,pan_right].'
+        )
+        models_to_try = [model, "deepseek-v4.1-flash-1017"]
         last_error: Exception | None = None
 
         for attempt, active_model in enumerate(models_to_try, start=1):
-            extra_hint = ""
-            if last_error is not None:
-                extra_hint = f"PREVIOUS ATTEMPT FAILED ({last_error}). Strictly follow the exact JSON keys below and output ONLY JSON.\n\n"
-
             resp = await self._router.run_text(
                 TextGenerationRequest(
-                    prompt=extra_hint + base_prompt,
+                    prompt=base_prompt,
                     system_prompt=system_prompt,
                     model=active_model,
-                    max_tokens=2600,
-                    temperature=0.35 if attempt == 1 else 0.2,
+                    max_tokens=1100,
+                    temperature=0.35 if attempt == 1 else 0.15,
                 ),
                 scope=niche,
             )
@@ -242,6 +207,6 @@ Provide 4 scenes totaling ~16 seconds. camera_movement must be one of: zoom_in, 
                 return TikTokScriptPayload.model_validate(parsed)
             except (json.JSONDecodeError, ValidationError) as err:
                 last_error = err
-                print(f"  [script retry {attempt}/3 via {active_model}] parse error: {err}")
+                print(f"  [script retry {attempt}/2 via {active_model}] parse error: {err}")
 
         raise last_error or RuntimeError("Failed to generate valid script JSON.")

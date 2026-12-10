@@ -2,12 +2,12 @@ import React from "react";
 import { AbsoluteFill, Audio, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import type { SubtitleWord } from "./types";
 
-export interface FableProps {
+export type FableProps = {
   hookText: string;
   durationSec: number;
   subtitles: SubtitleWord[];
   audioUrl?: string;
-}
+};
 
 export const FableCustomScene: React.FC<FableProps> = ({ hookText, subtitles, audioUrl }) => {
   const frame = useCurrentFrame();

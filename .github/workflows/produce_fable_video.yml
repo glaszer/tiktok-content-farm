@@ -1,4 +1,4 @@
-name: Produce Fable-5.2 Code Video
+name: Produce Motion Studio Video (Low-Token)
 
 on:
   workflow_dispatch:
@@ -13,9 +13,9 @@ on:
         default: "Why cats stare at empty corners at 3 AM"
 
 jobs:
-  fable-code-video:
+  motion-studio-video:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -31,6 +31,7 @@ jobs:
           pip install --no-cache-dir -e .
           cd video-engine/remotion
           npm install --no-audit --no-fund
+          npx tsc --noEmit
 
       - name: Start Postgres and Kokoro TTS
         run: |
@@ -45,11 +46,10 @@ jobs:
             sleep 3
           done
 
-      - name: Generate Fable-5.2 Script, Voiceover & Custom Remotion TSX
+      - name: Generate Compact Script & Voiceover (Low Token)
         env:
           PYTHONPATH: ${{ github.workspace }}
           STORAGE_ROOT: ${{ github.workspace }}/local_storage
-          REMOTION_DIR: ${{ github.workspace }}/video-engine/remotion
           DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
           ALLOW_PAID_REQUESTS: "false"
           TRIKLZ27_BASE_URL: https://triklz27.ru/v1
@@ -58,19 +58,19 @@ jobs:
         run: |
           python scripts/generate_fable_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
 
-      - name: Build and Render FableCustom9x16 via Remotion
+      - name: Build and Render MotionGraphics9x16 via Remotion
         run: |
           docker compose --profile workers stop kokoro-tts
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
           cd video-engine/remotion
           npm run build
           STORAGE_ROOT="$GITHUB_WORKSPACE/local_storage" node render.mjs \
-            --comp FableCustom9x16 \
+            --comp MotionGraphics9x16 \
             --props /storage/jobs/fable_run/props.json \
-            --out /storage/renders/fable_video.mp4
+            --out /storage/renders/motion_video.mp4
 
-      - name: Upload Finished Fable MP4
+      - name: Upload Finished Motion MP4
         uses: actions/upload-artifact@v4
         with:
-          name: fable-video-mp4
-          path: local_storage/renders/fable_video.mp4
+          name: motion-video-mp4
+          path: local_storage/renders/motion_video.mp4

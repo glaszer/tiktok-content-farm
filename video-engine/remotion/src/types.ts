@@ -5,22 +5,22 @@ export type TemplateId =
   | "PovStory"
   | "TransformationBeforeAfter";
 
-export interface SceneAssetInput {
+export type SceneAssetInput = {
   sceneId: string;
   imageUrl: string;
   videoUrl?: string;
   durationSec: number;
   motionPreset: "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
   captionLine?: string;
-}
+};
 
-export interface SubtitleWord {
+export type SubtitleWord = {
   text: string;
   startSec: number;
   endSec: number;
-}
+};
 
-export interface TikTokVideoProps {
+export type TikTokVideoProps = {
   templateId: TemplateId;
   hookText: string;
   niche: "girls" | "animals";
@@ -28,4 +28,21 @@ export interface TikTokVideoProps {
   subtitles: SubtitleWord[];
   audioUrl?: string;
   showSafeZones?: boolean;
-}
+};
+
+export type MotionSceneItem = {
+  sceneId: string;
+  headline: string;
+  visualTag: "curious" | "shock" | "cozy" | "mystery" | "laugh";
+  accentHex: string;
+  durationSec: number;
+};
+
+export type MotionGraphicsProps = {
+  hookText: string;
+  niche: "girls" | "animals";
+  durationSec: number;
+  scenes: MotionSceneItem[];
+  subtitles: SubtitleWord[];
+  audioUrl?: string;
+};
