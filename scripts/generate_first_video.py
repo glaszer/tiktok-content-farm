@@ -1,0 +1,162 @@
+import asyncio
+import io
+import json
+from pathlib import Path
+import sys
+import wave
+
+from backend.config import get_settings
+from backend.database.migrate import apply_migrations
+from backend.database.pool import create_db_pool
+from backend.services.budget import BudgetController
+from backend.services.editorial import EditorialEngine
+from providers.base import ImageGenerationRequest, TTSRequest
+from providers.image.cloudflare_ai import CloudflareWorkersAIProvider
+from providers.router import ModelRouter
+from providers.triklz27.client import Triklz27Client
+from providers.tts.kokoro_client import KokoroTTSProvider
+
+
+def measure_wav_seconds(wav_bytes: bytes) -> float:
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate())
+
+
+async def main() -> int:
+    niche = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("girls", "animals") else "animals"
+    topic = sys.argv[2] if len(sys.argv) > 2 else "A dramatic cat discovers a glowing red laser dot in a cozy apartment"
+
+    settings = get_settings()
+    if not settings.triklz27_api_key:
+        print("ERROR: TRIKLZ27_API_KEY missing in .env")
+        return 1
+    if not settings.cf_account_id or not settings.cf_api_token:
+        print("ERROR: CF_ACCOUNT_ID / CF_API_TOKEN missing in .env (free Cloudflare account needed for images)")
+        return 1
+
+    pool = await create_db_pool(settings.database_url)
+    await apply_migrations(pool)
+
+    try:
+        async with pool.acquire() as conn:
+            char_row = await conn.fetchrow(
+                """
+                SELECT c.id, c.name, c.character_prompt, c.voice_profile, n.id AS niche_id
+                FROM characters c
+                JOIN niches n ON n.id = c.niche_id
+                WHERE n.slug = $1 AND c.is_active = TRUE
+                ORDER BY c.created_at ASC
+                LIMIT 1
+                """,
+                niche,
+            )
+            if char_row is None:
+                print(f"ERROR: No character found for niche={niche}")
+                return 1
+
+        budget = BudgetController(pool, settings)
+        triklz = Triklz27Client(settings.triklz27_api_key, settings.triklz27_base_url)
+        cf = CloudflareWorkersAIProvider(settings.cf_account_id, settings.cf_api_token)
+        kokoro = KokoroTTSProvider(settings.kokoro_base_url)
+
+        router = ModelRouter(
+            budget=budget,
+            text_providers=[triklz, cf],
+            image_providers=[cf],
+            tts_providers=[kokoro],
+        )
+
+        editorial = EditorialEngine(router)
+        print(f"[1/4] Generating script via triklz27 ({niche})...")
+        script = await editorial.generate_script(
+            niche=niche,  # type: ignore[arg-type]
+            character_name=char_row["name"],
+            character_prompt=char_row["character_prompt"],
+            topic=topic,
+        )
+
+        job_dir = Path("/storage/jobs/first_ai_run")
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
+
+        print(f"[2/4] Synthesizing voiceover via Kokoro-82M ({char_row['voice_profile'].get('kokoro_voice', 'af_heart')})...")
+        tts_resp = await router.run_tts(
+            TTSRequest(
+                text=script.voiceover,
+                voice=char_row["voice_profile"].get("kokoro_voice", "af_heart"),
+                speed=float(char_row["voice_profile"].get("speed", 1.0)),
+            ),
+            scope=niche,  # type: ignore[arg-type]
+        )
+        audio_path = job_dir / "voiceover.wav"
+        audio_path.write_bytes(tts_resp.audio_bytes)
+        total_audio_sec = max(8.0, measure_wav_seconds(tts_resp.audio_bytes))
+
+        print(f"[3/4] Generating {len(script.scenes)} vertical 768x1344 scenes via Cloudflare FLUX.2 klein...")
+        scene_props = []
+        subtitles = []
+        per_scene_sec = round(total_audio_sec / len(script.scenes), 2)
+        first_scene_bytes: bytes | None = None
+        cursor_sec = 0.0
+
+        for idx, scene in enumerate(script.scenes):
+            model_id = "@cf/black-forest-labs/flux-2-klein-4b"
+            refs = [first_scene_bytes] if first_scene_bytes is not None else []
+            if refs:
+                model_id = "@cf/black-forest-labs/flux-2-klein-9b"
+
+            img_resp = await router.run_image(
+                ImageGenerationRequest(
+                    prompt=scene.image_prompt,
+                    width=768,
+                    height=1344,
+                    model=model_id,
+                    reference_images=refs,
+                ),
+                scope=niche,  # type: ignore[arg-type]
+            )
+            if first_scene_bytes is None:
+                first_scene_bytes = img_resp.image_bytes
+
+            img_path = job_dir / f"scene_{idx + 1}.png"
+            img_path.write_bytes(img_resp.image_bytes)
+
+            scene_props.append(
+                {
+                    "sceneId": scene.scene_id,
+                    "imageUrl": str(img_path),
+                    "durationSec": per_scene_sec,
+                    "motionPreset": scene.camera_movement,
+                }
+            )
+            subtitles.append(
+                {
+                    "text": scene.spoken_line,
+                    "startSec": round(cursor_sec + 0.1, 2),
+                    "endSec": round(cursor_sec + per_scene_sec - 0.1, 2),
+                }
+            )
+            cursor_sec += per_scene_sec
+
+        props_payload = {
+            "templateId": script.format,
+            "hookText": script.hook,
+            "niche": niche,
+            "scenes": scene_props,
+            "subtitles": subtitles,
+            "audioUrl": str(audio_path),
+            "showSafeZones": False,
+        }
+        props_path = job_dir / "props.json"
+        props_path.write_text(json.dumps(props_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        print("[4/4] Assets + props.json ready!")
+        print("Now run:")
+        print("docker compose --profile workers run --rm video-worker node render.mjs --props /storage/jobs/first_ai_run/props.json --out /storage/renders/first_ai_video.mp4")
+        return 0
+    finally:
+        await pool.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

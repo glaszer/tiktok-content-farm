@@ -1,0 +1,86 @@
+{
+  "idea_id": "",
+  "niche": "animals",
+  "format": "CuteFunnyMoment",
+  "title": "Miso Meets the Toaster",
+  "hook": "Miso has discovered a spaceship",
+  "alt_hooks": [
+    "The toaster just landed",
+    "Miso is ready for liftoff"
+  ],
+  "duration_seconds": 16,
+  "scenes": [
+    {
+      "scene_id": "scene_1",
+      "start_time": 0.0,
+      "end_time": 4.0,
+      "visual_description": "Miso sits dramatically on the kitchen floor, staring at a cool, unplugged toaster as if it has just arrived from outer space.",
+      "character_reference": "Miso",
+      "camera_movement": "zoom_in",
+      "action": "Miso slowly leans forward, eyes widening at the toaster.",
+      "lighting": "warm evening light",
+      "environment": "cozy kitchen with wooden counters and a cool unplugged toaster",
+      "image_prompt": "Vertical 9:16 cinematic image of Miso, a chubby silver-cream British Shorthair tabby cat with huge copper-amber eyes and a tiny dark fur mark on the left ear tip, sitting on a cozy kitchen floor and staring intensely at a cool unplugged toaster, expressive surprised face, warm evening light, soft shadows, detailed plush fur, whimsical comedy, shallow depth of field, no danger",
+      "video_prompt": "Slow push-in toward Miso as his eyes widen and his whiskers point toward the toaster; keep the toaster visibly cool and unplugged.",
+      "audio_instructions": "Soft sci-fi chime followed by a tiny curious meow.",
+      "transition": "cut",
+      "spoken_line": "That is definitely an alien spaceship."
+    },
+    {
+      "scene_id": "scene_2",
+      "start_time": 4.0,
+      "end_time": 8.0,
+      "visual_description": "Miso circles the toaster cautiously, inspecting its slots and lever like a space engineer examining alien technology.",
+      "character_reference": "Miso",
+      "camera_movement": "pan_right",
+      "action": "Miso tiptoes around the toaster, pauses, and sniffs the side with exaggerated suspicion.",
+      "lighting": "warm evening light",
+      "environment": "cozy kitchen counter area with a toaster safely out of reach and unplugged",
+      "image_prompt": "Vertical 9:16 cinematic image of Miso, the same chubby silver-cream British Shorthair tabby with huge copper-amber eyes and tiny dark mark on the left ear tip, cautiously circling a cool unplugged toaster, one paw lifted, comically suspicious expression, cozy kitchen, warm evening lighting, plush detailed fur, playful sci-fi mood",
+      "video_prompt": "Pan right following Miso's careful tiptoe inspection, ending on his nose hovering near the toaster before he dramatically recoils.",
+      "audio_instructions": "Light sneaky pizzicato music with two soft sniff sounds.",
+      "transition": "cut",
+      "spoken_line": "It has mysterious slots and a launch lever."
+    },
+    {
+      "scene_id": "scene_3",
+      "start_time": 8.0,
+      "end_time": 12.0,
+      "visual_description": "A piece of toast pops up from the safely operated toaster off-camera, and Miso freezes in astonishment before puffing up like a tiny astronaut.",
+      "character_reference": "Miso",
+      "camera_movement": "zoom_out",
+      "action": "Miso jumps back a few inches, then raises one paw toward the toast as if signaling first contact.",
+      "lighting": "warm evening light",
+      "environment": "cozy kitchen with a safe, supervised toaster and toast on a plate",
+      "image_prompt": "Vertical 9:16 cinematic image of Miso, same chubby silver-cream British Shorthair tabby, huge copper-amber eyes, tiny dark fur mark on left ear tip, frozen in comic amazement beside a plate holding toast, one paw raised, fluffy fur slightly puffed, warm cozy kitchen, cinematic evening light, safe supervised setting, whimsical alien encounter",
+      "video_prompt": "Quick zoom out as Miso startles at the toast appearing, then holds a frozen one-paw-up pose for comedic effect.",
+      "audio_instructions": "Gentle pop sound, comic record scratch, then a tiny astonished meow.",
+      "transition": "cut",
+      "spoken_line": "It launched a golden space capsule!"
+    },
+    {
+      "scene_id": "scene_4",
+      "start_time": 12.0,
+      "end_time": 16.0,
+      "visual_description": "Miso sits proudly beside the toast, staring at the toaster with determined eyes while a tiny paper sign reads 'Mission: Butter.'",
+      "character_reference": "Miso",
+      "camera_movement": "zoom_in",
+      "action": "Miso slowly reaches toward the butter dish, then looks back at the toaster like he is preparing for a second mission.",
+      "lighting": "warm evening light",
+      "environment": "cozy kitchen breakfast nook with toast on a plate and butter safely placed nearby",
+      "image_prompt": "Vertical 9:16 cinematic image of Miso, exact same chubby silver-cream British Shorthair tabby with huge copper-amber eyes and tiny dark fur mark on left ear tip, sitting proudly beside toast and a small butter dish, determined heroic expression, cozy kitchen breakfast nook, warm cinematic evening light, humorous space-mission composition, detailed plush fur",
+      "video_prompt": "Slow zoom-in as Miso glances from the butter to the toaster, then gives a confident little nod while the mission sign tilts into frame.",
+      "audio_instructions": "Tiny triumphant orchestral sting followed by a satisfied purr.",
+      "transition": "cut",
+      "spoken_line": "Mission accomplished. Requesting butter clearance."
+    }
+  ],
+  "voiceover": "That is definitely an alien spaceship. It has mysterious slots and a launch lever. It launched a golden space capsule! Mission accomplished. Requesting butter clearance.",
+  "caption": "Miso has officially joined the space program. 🚀🐾",
+  "hashtags": [
+    "#cat",
+    "#storytime",
+    "#fyp"
+  ],
+  "ai_disclosure_required": true
+}

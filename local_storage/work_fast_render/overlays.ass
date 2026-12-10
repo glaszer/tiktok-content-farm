@@ -1,0 +1,18 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: HookStyle,Liberation Sans,58,&H00FFFFFF,&H000000FF,&H00101010,&HB409090B,-1,0,0,0,100,100,0,0,3,14,0,8,72,170,290,1
+Style: SubStyle,Liberation Sans,62,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,3,2,72,170,420,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.10,0:00:03.00,HookStyle,,0,0,0,,Miso has discovered a spaceship
+Dialogue: 0,0:00:00.10,6:12:49.52,SubStyle,,0,0,0,,That is definitely an alien spaceship.
+Dialogue: 0,6:12:49.72,12:25:39.13,SubStyle,,0,0,0,,It has mysterious slots and a launch lever.
+Dialogue: 0,12:25:39.33,18:38:28.75,SubStyle,,0,0,0,,It launched a golden space capsule!
+Dialogue: 0,18:38:28.96,24:51:18.38,SubStyle,,0,0,0,,Mission accomplished. Requesting butter clearance.

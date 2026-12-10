@@ -1,0 +1,55 @@
+{
+  "templateId": "CuteFunnyMoment",
+  "hookText": "Miso has discovered a spaceship",
+  "niche": "animals",
+  "scenes": [
+    {
+      "sceneId": "scene_1",
+      "imageUrl": "/storage/jobs/first_ai_run/scene_1.png",
+      "durationSec": 22369.62,
+      "motionPreset": "zoom_in"
+    },
+    {
+      "sceneId": "scene_2",
+      "imageUrl": "/storage/jobs/first_ai_run/scene_2.png",
+      "durationSec": 22369.62,
+      "motionPreset": "pan_right"
+    },
+    {
+      "sceneId": "scene_3",
+      "imageUrl": "/storage/jobs/first_ai_run/scene_3.png",
+      "durationSec": 22369.62,
+      "motionPreset": "zoom_out"
+    },
+    {
+      "sceneId": "scene_4",
+      "imageUrl": "/storage/jobs/first_ai_run/scene_4.png",
+      "durationSec": 22369.62,
+      "motionPreset": "zoom_in"
+    }
+  ],
+  "subtitles": [
+    {
+      "text": "That is definitely an alien spaceship.",
+      "startSec": 0.1,
+      "endSec": 22369.52
+    },
+    {
+      "text": "It has mysterious slots and a launch lever.",
+      "startSec": 22369.72,
+      "endSec": 44739.14
+    },
+    {
+      "text": "It launched a golden space capsule!",
+      "startSec": 44739.34,
+      "endSec": 67108.76
+    },
+    {
+      "text": "Mission accomplished. Requesting butter clearance.",
+      "startSec": 67108.96,
+      "endSec": 89478.38
+    }
+  ],
+  "audioUrl": "/storage/jobs/first_ai_run/voiceover.wav",
+  "showSafeZones": false
+}

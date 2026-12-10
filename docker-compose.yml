@@ -1,0 +1,61 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tcf_postgres
+    environment:
+      POSTGRES_USER: spud
+      POSTGRES_PASSWORD: spud_local_pass
+      POSTGRES_DB: tiktok_farm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_storage:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spud -d tiktok_farm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tcf_control_plane
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://spud:spud_local_pass@postgres:5432/tiktok_farm
+    volumes:
+      - ./local_storage:/storage
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: tcf_kokoro_tts
+    ports:
+      - "8880:8880"
+    profiles:
+      - workers
+
+  video-worker:
+    build:
+      context: .
+      dockerfile: video-engine/Dockerfile
+    container_name: tcf_video_worker
+    shm_size: "1gb"
+    environment:
+      STORAGE_ROOT: /storage
+      NODE_OPTIONS: --max-old-space-size=2048
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium
+    volumes:
+      - ./local_storage:/storage
+    profiles:
+      - workers
+
+volumes:
+  pg_storage:
