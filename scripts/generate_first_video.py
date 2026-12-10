@@ -10,15 +10,15 @@ from backend.database.migrate import apply_migrations
 from backend.database.pool import create_db_pool
 from backend.services.budget import BudgetController
 from backend.services.editorial import EditorialEngine
-from providers.base import ImageGenerationRequest, ImageGenerationResponse, ProviderError, TTSRequest
+from providers.base import ImageGenerationRequest, ImageGenerationResponse, ImageProvider, ProviderError, TTSRequest
 from providers.image.cloudflare_ai import CloudflareWorkersAIProvider
+from providers.image.nvidia_nim import NvidiaNIMImageProvider
 from providers.router import ModelRouter
 from providers.triklz27.client import Triklz27Client
 from providers.tts.kokoro_client import KokoroTTSProvider
 
 
 def normalize_streamed_wav(wav_bytes: bytes) -> tuple[bytes, float]:
-    """Fix streaming 0xFFFFFFFF RIFF/data sizes from Kokoro and compute true duration."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
@@ -48,40 +48,33 @@ async def generate_scene_with_recovery(
     character_prompt: str,
     first_scene_bytes: bytes | None,
 ) -> ImageGenerationResponse:
-    attempts = [
-        (
-            "@cf/black-forest-labs/flux-2-klein-9b" if first_scene_bytes else "@cf/black-forest-labs/flux-2-klein-4b",
-            scene_prompt,
-            [first_scene_bytes] if first_scene_bytes else [],
-        ),
-        (
-            "@cf/black-forest-labs/flux-2-klein-4b",
-            f"{scene_prompt}, wholesome cozy everyday photography, soft natural lighting",
-            [],
-        ),
-        (
-            "@cf/black-forest-labs/flux-2-klein-4b",
-            f"{character_prompt}, peaceful wholesome cozy indoor scene, high detail photography",
-            [],
-        ),
+    # Используем экономичный flux-2-klein-4b (~104 neurons/фото вместо 1,546 у 9b)
+    refs = [first_scene_bytes] if first_scene_bytes else []
+    prompts_to_try = [
+        (scene_prompt, refs),
+        (f"{scene_prompt}, wholesome cozy everyday photography, soft natural lighting", []),
+        (f"{character_prompt}, peaceful wholesome cozy indoor scene, high detail photography", []),
     ]
 
     last_err: Exception | None = None
-    for idx, (model_id, prompt, refs) in enumerate(attempts, start=1):
+    for idx, (prompt, ref_imgs) in enumerate(prompts_to_try, start=1):
         try:
             return await router.run_image(
                 ImageGenerationRequest(
                     prompt=prompt,
                     width=768,
                     height=1344,
-                    model=model_id,
-                    reference_images=refs,
+                    model="@cf/black-forest-labs/flux-2-klein-4b",
+                    reference_images=ref_imgs,
                 ),
                 scope=niche,  # type: ignore[arg-type]
             )
         except ProviderError as err:
             last_err = err
-            print(f"  [retry {idx}/3] image call failed ({err}); switching fallback prompt/model...")
+            if "429" in str(err):
+                # Если все настроенные провайдеры отдали квоту 429 — повторный запрос бессмыслен
+                break
+            print(f"  [retry {idx}/3] image call failed ({err}); trying safer prompt...")
 
     raise last_err or RuntimeError("All image generation attempts failed.")
 
@@ -94,8 +87,8 @@ async def main() -> int:
     if not settings.triklz27_api_key:
         print("ERROR: TRIKLZ27_API_KEY missing in .env")
         return 1
-    if not settings.cf_account_id or not settings.cf_api_token:
-        print("ERROR: CF_ACCOUNT_ID / CF_API_TOKEN missing in .env")
+    if not (settings.cf_account_id and settings.cf_api_token) and not settings.nvidia_api_key:
+        print("ERROR: Provide CF_ACCOUNT_ID/CF_API_TOKEN or NVIDIA_API_KEY in .env")
         return 1
 
     pool = await create_db_pool(settings.database_url)
@@ -120,13 +113,21 @@ async def main() -> int:
 
         budget = BudgetController(pool, settings)
         triklz = Triklz27Client(settings.triklz27_api_key, settings.triklz27_base_url)
-        cf = CloudflareWorkersAIProvider(settings.cf_account_id, settings.cf_api_token)
         kokoro = KokoroTTSProvider(settings.kokoro_base_url)
+
+        text_providers = [triklz]
+        image_providers: list[ImageProvider] = []
+        if settings.cf_account_id and settings.cf_api_token:
+            cf = CloudflareWorkersAIProvider(settings.cf_account_id, settings.cf_api_token)
+            text_providers.append(cf)
+            image_providers.append(cf)
+        if settings.nvidia_api_key:
+            image_providers.append(NvidiaNIMImageProvider(settings.nvidia_api_key))
 
         router = ModelRouter(
             budget=budget,
-            text_providers=[triklz, cf],
-            image_providers=[cf],
+            text_providers=text_providers,
+            image_providers=image_providers,
             tts_providers=[kokoro],
         )
 
@@ -158,7 +159,7 @@ async def main() -> int:
         total_audio_sec = min(60.0, max(6.0, measured_sec))
         print(f"  Voiceover duration: {measured_sec:.2f}s (target video: {total_audio_sec:.2f}s)")
 
-        print(f"[3/4] Generating {len(script.scenes)} vertical 768x1344 scenes via Cloudflare FLUX.2 klein...")
+        print(f"[3/4] Generating {len(script.scenes)} vertical 768x1344 scenes...")
         scene_props = []
         subtitles = []
         per_scene_sec = round(total_audio_sec / len(script.scenes), 2)
