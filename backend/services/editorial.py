@@ -1,8 +1,8 @@
 import hashlib
 import json
 import re
-from typing import Literal
-from pydantic import BaseModel, Field, ValidationError
+from typing import Any, Literal
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from providers.base import TextGenerationRequest
 from providers.router import ModelRouter
@@ -58,21 +58,48 @@ def compute_dedup_hash(niche: str, title: str, concept: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _normalize_camera(raw: str) -> Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]:
+    val = str(raw or "").lower()
+    if "out" in val:
+        return "zoom_out"
+    if "left" in val:
+        return "pan_left"
+    if "right" in val:
+        return "pan_right"
+    return "zoom_in"
+
+
 class SceneSpec(BaseModel):
     scene_id: str
-    start_time: float
-    end_time: float
-    visual_description: str
-    character_reference: str
-    camera_movement: Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]
-    action: str
-    lighting: str
-    environment: str
+    start_time: float = 0.0
+    end_time: float = 4.0
+    visual_description: str = ""
+    character_reference: str = ""
+    camera_movement: Literal["zoom_in", "zoom_out", "pan_left", "pan_right"] = "zoom_in"
+    action: str = ""
+    lighting: str = "natural soft light"
+    environment: str = "cozy interior"
     image_prompt: str
-    video_prompt: str
-    audio_instructions: str
-    transition: str
-    spoken_line: str
+    video_prompt: str = "subtle camera motion"
+    audio_instructions: str = "soft ambient sound"
+    transition: str = "cut"
+    spoken_line: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_scene_fields(cls, raw: Any) -> Any:
+        if not isinstance(raw, dict):
+            return raw
+        data = dict(raw)
+        if "scene_id" not in data:
+            num = data.get("scene_number", 1)
+            data["scene_id"] = f"scene_{num}"
+        data["camera_movement"] = _normalize_camera(data.get("camera_movement", "zoom_in"))
+        if not data.get("spoken_line"):
+            data["spoken_line"] = data.get("narration") or data.get("dialogue") or data.get("visual_description") or ""
+        if not data.get("image_prompt"):
+            data["image_prompt"] = data.get("visual_description") or data.get("action") or "cozy vertical portrait photo"
+        return data
 
 
 class TikTokScriptPayload(BaseModel):
@@ -84,16 +111,39 @@ class TikTokScriptPayload(BaseModel):
         "CuteFunnyMoment",
         "PovStory",
         "TransformationBeforeAfter",
-    ]
+    ] = "CuteFunnyMoment"
     title: str
     hook: str
-    alt_hooks: list[str] = Field(min_length=2, max_length=3)
-    duration_seconds: int = Field(ge=10, le=45)
+    alt_hooks: list[str] = Field(default_factory=lambda: ["Wait for the end", "You will not expect this"])
+    duration_seconds: int = Field(default=16, ge=8, le=60)
     scenes: list[SceneSpec] = Field(min_length=3, max_length=8)
-    voiceover: str
-    caption: str
-    hashtags: list[str]
+    voiceover: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=lambda: ["#fyp", "#viral"])
     ai_disclosure_required: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_top_fields(cls, raw: Any) -> Any:
+        if not isinstance(raw, dict):
+            return raw
+        data = dict(raw)
+        allowed_formats = {
+            "CinematicStory",
+            "FastHookReveal",
+            "CuteFunnyMoment",
+            "PovStory",
+            "TransformationBeforeAfter",
+        }
+        if data.get("format") not in allowed_formats:
+            data["format"] = "CuteFunnyMoment"
+        if not data.get("alt_hooks") or len(data["alt_hooks"]) < 2:
+            hook = str(data.get("hook") or data.get("title") or "Look at this")
+            data["alt_hooks"] = [f"POV: {hook}", "Wait until the final second"]
+        if not data.get("voiceover") and isinstance(data.get("scenes"), list):
+            lines = [str(s.get("spoken_line") or s.get("narration") or "").strip() for s in data["scenes"] if isinstance(s, dict)]
+            data["voiceover"] = " ".join(part for part in lines if part) or str(data.get("hook") or data.get("title") or "Watch this.")
+        return data
 
 
 def _extract_json_object(raw_text: str) -> dict:
@@ -108,7 +158,7 @@ def _extract_json_object(raw_text: str) -> dict:
             cleaned = cleaned[brace_start : brace_end + 1]
 
     cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
-    return json.loads(cleaned)
+    return json.loads(cleaned, strict=False)
 
 
 class EditorialEngine:
@@ -124,17 +174,17 @@ class EditorialEngine:
         model: str = "claude-sonnet-5",
     ) -> TikTokScriptPayload:
         system_prompt = (
-            "You are a viral short-form TikTok director. Output ONLY valid RFC 8259 JSON matching the exact schema. "
-            "Never put unescaped double quotes inside JSON string values (use apostrophes instead). "
+            "You are a viral short-form TikTok director. Output ONLY valid single-line-escaped JSON matching the exact schema. "
+            "Never put raw newlines or unescaped double quotes inside JSON string values. "
             "Girls characters must strictly be fictional adults (21+). Animals must be safe, zero harm. "
             "In image_prompt, describe clean, wholesome, safe photographic scenes (avoid words like weapon, attack, laser beam, explosion, alien invasion, horror, scream, blood). "
             "Write punchy, high-retention 15-20s vertical scripts with 4 distinct visual scenes."
         )
         base_prompt = f"""
-Create a TikTok video script in English for niche='{niche}' about topic: "{topic}".
+Create a TikTok video script in English for niche="{niche}" about topic: "{topic}".
 Main recurring character: {character_name} ({character_prompt}).
 
-Return ONLY raw valid JSON (no markdown, no comments, no unescaped quotes inside values):
+Return ONLY raw valid JSON with these EXACT keys:
 {{
   "niche": "{niche}",
   "format": "CuteFunnyMoment",
@@ -167,29 +217,31 @@ Return ONLY raw valid JSON (no markdown, no comments, no unescaped quotes inside
 }}
 Provide 4 scenes totaling ~16 seconds. camera_movement must be one of: zoom_in, zoom_out, pan_left, pan_right.
 """
-        prompt_to_send = base_prompt
+        models_to_try = [model, "gpt-6.2-sol", "claude-haiku-4-5"]
         last_error: Exception | None = None
 
-        for attempt in range(1, 4):
+        for attempt, active_model in enumerate(models_to_try, start=1):
+            extra_hint = ""
+            if last_error is not None:
+                extra_hint = f"PREVIOUS ATTEMPT FAILED ({last_error}). Strictly follow the exact JSON keys below and output ONLY JSON.\n\n"
+
             resp = await self._router.run_text(
                 TextGenerationRequest(
-                    prompt=prompt_to_send,
+                    prompt=extra_hint + base_prompt,
                     system_prompt=system_prompt,
-                    model=model if attempt < 3 else "claude-haiku-4-5",
-                    max_tokens=2400,
-                    temperature=0.4 if attempt == 1 else 0.15,
+                    model=active_model,
+                    max_tokens=2600,
+                    temperature=0.35 if attempt == 1 else 0.2,
                 ),
                 scope=niche,
             )
             try:
                 parsed = _extract_json_object(resp.text)
+                if "niche" not in parsed:
+                    parsed["niche"] = niche
                 return TikTokScriptPayload.model_validate(parsed)
             except (json.JSONDecodeError, ValidationError) as err:
                 last_error = err
-                print(f"  [script retry {attempt}/3] JSON/schema parse error: {err}")
-                prompt_to_send = (
-                    f"Your previous output had a JSON/schema error: {err}.\n"
-                    f"Fix all syntax/escaping issues and return ONLY valid JSON for the same request:\n{resp.text[:3500]}"
-                )
+                print(f"  [script retry {attempt}/3 via {active_model}] parse error: {err}")
 
         raise last_error or RuntimeError("Failed to generate valid script JSON.")
