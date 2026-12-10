@@ -27,6 +27,7 @@ class AppSettings(BaseSettings):
     cf_account_id: str = ""
     cf_api_token: str = ""
     nvidia_api_key: str = ""
+    ai_horde_api_key: str = "0000000000"
 
     kokoro_base_url: str = "http://kokoro-tts:8880"
 

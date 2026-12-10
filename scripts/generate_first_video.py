@@ -11,6 +11,7 @@ from backend.database.pool import create_db_pool
 from backend.services.budget import BudgetController
 from backend.services.editorial import EditorialEngine
 from providers.base import ImageGenerationRequest, ImageGenerationResponse, ImageProvider, ProviderError, TTSRequest
+from providers.image.ai_horde import AIHordeImageProvider
 from providers.image.cloudflare_ai import CloudflareWorkersAIProvider
 from providers.image.nvidia_nim import NvidiaNIMImageProvider
 from providers.router import ModelRouter
@@ -48,7 +49,6 @@ async def generate_scene_with_recovery(
     character_prompt: str,
     first_scene_bytes: bytes | None,
 ) -> ImageGenerationResponse:
-    # Используем экономичный flux-2-klein-4b (~104 neurons/фото вместо 1,546 у 9b)
     refs = [first_scene_bytes] if first_scene_bytes else []
     prompts_to_try = [
         (scene_prompt, refs),
@@ -71,9 +71,6 @@ async def generate_scene_with_recovery(
             )
         except ProviderError as err:
             last_err = err
-            if "429" in str(err):
-                # Если все настроенные провайдеры отдали квоту 429 — повторный запрос бессмыслен
-                break
             print(f"  [retry {idx}/3] image call failed ({err}); trying safer prompt...")
 
     raise last_err or RuntimeError("All image generation attempts failed.")
@@ -86,9 +83,6 @@ async def main() -> int:
     settings = get_settings()
     if not settings.triklz27_api_key:
         print("ERROR: TRIKLZ27_API_KEY missing in .env")
-        return 1
-    if not (settings.cf_account_id and settings.cf_api_token) and not settings.nvidia_api_key:
-        print("ERROR: Provide CF_ACCOUNT_ID/CF_API_TOKEN or NVIDIA_API_KEY in .env")
         return 1
 
     pool = await create_db_pool(settings.database_url)
@@ -123,6 +117,7 @@ async def main() -> int:
             image_providers.append(cf)
         if settings.nvidia_api_key:
             image_providers.append(NvidiaNIMImageProvider(settings.nvidia_api_key))
+        image_providers.append(AIHordeImageProvider(settings.ai_horde_api_key))
 
         router = ModelRouter(
             budget=budget,
@@ -159,12 +154,13 @@ async def main() -> int:
         total_audio_sec = min(60.0, max(6.0, measured_sec))
         print(f"  Voiceover duration: {measured_sec:.2f}s (target video: {total_audio_sec:.2f}s)")
 
-        print(f"[3/4] Generating {len(script.scenes)} vertical 768x1344 scenes...")
+        print(f"[3/4] Generating {len(script.scenes)} vertical scenes...")
         scene_props = []
         subtitles = []
         per_scene_sec = round(total_audio_sec / len(script.scenes), 2)
         first_scene_bytes: bytes | None = None
         cursor_sec = 0.0
+        ext_map = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
         for idx, scene in enumerate(script.scenes):
             img_resp = await generate_scene_with_recovery(
@@ -177,8 +173,10 @@ async def main() -> int:
             if first_scene_bytes is None:
                 first_scene_bytes = img_resp.image_bytes
 
-            img_path = job_dir / f"scene_{idx + 1}.png"
+            ext = ext_map.get(img_resp.mime_type, "png")
+            img_path = job_dir / f"scene_{idx + 1}.{ext}"
             img_path.write_bytes(img_resp.image_bytes)
+            print(f"  scene_{idx + 1}.{ext} ready via {img_resp.provider}")
 
             scene_props.append(
                 {
