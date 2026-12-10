@@ -11,6 +11,11 @@ VERIFIED_TRIKLZ27_ROLES = {
 }
 
 
+def _supports_custom_temperature(model_id: str) -> bool:
+    lower = model_id.lower()
+    return not (lower.startswith("claude-fable") or lower.startswith("gpt-6"))
+
+
 class Triklz27Client:
     name = "triklz27"
 
@@ -19,7 +24,7 @@ class Triklz27Client:
         api_key: str,
         base_url: str = "https://triklz27.ru/v1",
         protocol: str = "openai",
-        timeout_sec: float = 90.0,
+        timeout_sec: float = 180.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._api_key = api_key.strip()
@@ -59,16 +64,27 @@ class Triklz27Client:
         else:
             messages.append({"role": "user", "content": req.prompt})
 
+        payload: dict[str, object] = {
+            "model": req.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if _supports_custom_temperature(req.model):
+            payload["temperature"] = req.temperature
+
         resp = await client.post(
             f"{self._base_url}/chat/completions",
             headers={"Authorization": f"Bearer {self._api_key}"},
-            json={
-                "model": req.model,
-                "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": req.temperature,
-            },
+            json=payload,
         )
+        if resp.status_code == 400 and "temperature" in resp.text.lower() and "temperature" in payload:
+            payload.pop("temperature", None)
+            resp = await client.post(
+                f"{self._base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                json=payload,
+            )
+
         if resp.status_code >= 400:
             raise ProviderError(
                 self.name,
@@ -104,9 +120,10 @@ class Triklz27Client:
         payload: dict[str, object] = {
             "model": req.model,
             "max_tokens": max_tokens,
-            "temperature": req.temperature,
             "messages": [{"role": "user", "content": content}],
         }
+        if _supports_custom_temperature(req.model):
+            payload["temperature"] = req.temperature
         if req.system_prompt:
             payload["system"] = req.system_prompt
 
@@ -115,6 +132,14 @@ class Triklz27Client:
             headers={"x-api-key": self._api_key, "anthropic-version": "2023-06-01"},
             json=payload,
         )
+        if resp.status_code == 400 and "temperature" in resp.text.lower() and "temperature" in payload:
+            payload.pop("temperature", None)
+            resp = await client.post(
+                f"{self._base_url}/messages",
+                headers={"x-api-key": self._api_key, "anthropic-version": "2023-06-01"},
+                json=payload,
+            )
+
         if resp.status_code >= 400:
             raise ProviderError(
                 self.name,
