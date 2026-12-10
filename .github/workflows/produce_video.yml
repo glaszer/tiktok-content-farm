@@ -1,0 +1,69 @@
+name: Produce TikTok AI Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Content niche (girls or animals)"
+        required: true
+        default: "animals"
+      topic:
+        description: "Video topic"
+        required: true
+        default: "Miso the cat thinks the toaster is an alien spaceship"
+
+jobs:
+  build-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create .env from GitHub Secrets
+        run: |
+          cat << 'EOF' > .env
+          APP_ENV=production
+          DATABASE_URL=postgresql://spud:spud_local_pass@postgres:5432/tiktok_farm
+          ALLOW_PAID_REQUESTS=false
+          TRIKLZ27_BASE_URL=https://triklz27.ru/v1
+          TRIKLZ27_API_KEY=${{ secrets.TRIKLZ27_API_KEY }}
+          CF_ACCOUNT_ID=${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN=${{ secrets.CF_API_TOKEN }}
+          KOKORO_BASE_URL=http://kokoro-tts:8880
+          EOF
+
+      - name: Start Postgres, Control Plane, and Kokoro TTS
+        run: |
+          mkdir -p local_storage
+          docker compose up -d postgres control-plane
+          docker compose --profile workers up -d kokoro-tts
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8880/v1/models >/dev/null; then
+              echo "Kokoro TTS is ready!"
+              break
+            fi
+            sleep 3
+          done
+
+      - name: Generate Script, Images & Voiceover
+        run: |
+          docker compose exec -T -e PYTHONPATH=/app control-plane \
+            python scripts/generate_first_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
+
+      - name: Stop Kokoro and Render 9:16 MP4 via FFmpeg 2.5D
+        run: |
+          docker compose --profile workers stop kokoro-tts
+          docker run --rm \
+            -v "$PWD/local_storage:/storage" \
+            -v "$PWD/video-engine/ffmpeg:/app/ffmpeg" \
+            -w /app/ffmpeg \
+            public.ecr.aws/docker/library/node:22-bookworm-slim \
+            sh -c "apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-liberation && node render_fast.mjs --props /storage/jobs/first_ai_run/props.json --out /storage/renders/cloud_video.mp4"
+
+      - name: Upload Finished MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-video-mp4
+          path: local_storage/renders/cloud_video.mp4
