@@ -10,7 +10,7 @@ from backend.database.migrate import apply_migrations
 from backend.database.pool import create_db_pool
 from backend.services.budget import BudgetController
 from backend.services.editorial import EditorialEngine
-from providers.base import ImageGenerationRequest, TTSRequest
+from providers.base import ImageGenerationRequest, ImageGenerationResponse, ProviderError, TTSRequest
 from providers.image.cloudflare_ai import CloudflareWorkersAIProvider
 from providers.router import ModelRouter
 from providers.triklz27.client import Triklz27Client
@@ -22,16 +22,61 @@ def measure_wav_seconds(wav_bytes: bytes) -> float:
         return wf.getnframes() / float(wf.getframerate())
 
 
+async def generate_scene_with_recovery(
+    router: ModelRouter,
+    niche: str,
+    scene_prompt: str,
+    character_prompt: str,
+    first_scene_bytes: bytes | None,
+) -> ImageGenerationResponse:
+    attempts = [
+        (
+            "@cf/black-forest-labs/flux-2-klein-9b" if first_scene_bytes else "@cf/black-forest-labs/flux-2-klein-4b",
+            scene_prompt,
+            [first_scene_bytes] if first_scene_bytes else [],
+        ),
+        (
+            "@cf/black-forest-labs/flux-2-klein-4b",
+            f"{scene_prompt}, wholesome cozy everyday photography, soft natural lighting",
+            [],
+        ),
+        (
+            "@cf/black-forest-labs/flux-2-klein-4b",
+            f"{character_prompt}, peaceful wholesome cozy indoor scene, high detail photography",
+            [],
+        ),
+    ]
+
+    last_err: Exception | None = None
+    for idx, (model_id, prompt, refs) in enumerate(attempts, start=1):
+        try:
+            return await router.run_image(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    width=768,
+                    height=1344,
+                    model=model_id,
+                    reference_images=refs,
+                ),
+                scope=niche,  # type: ignore[arg-type]
+            )
+        except ProviderError as err:
+            last_err = err
+            print(f"  [retry {idx}/3] image call failed ({err}); switching fallback prompt/model...")
+
+    raise last_err or RuntimeError("All image generation attempts failed.")
+
+
 async def main() -> int:
     niche = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("girls", "animals") else "animals"
-    topic = sys.argv[2] if len(sys.argv) > 2 else "A dramatic cat discovers a glowing red laser dot in a cozy apartment"
+    topic = sys.argv[2] if len(sys.argv) > 2 else "A curious cat discovers a glowing toaster in a cozy kitchen"
 
     settings = get_settings()
     if not settings.triklz27_api_key:
         print("ERROR: TRIKLZ27_API_KEY missing in .env")
         return 1
     if not settings.cf_account_id or not settings.cf_api_token:
-        print("ERROR: CF_ACCOUNT_ID / CF_API_TOKEN missing in .env (free Cloudflare account needed for images)")
+        print("ERROR: CF_ACCOUNT_ID / CF_API_TOKEN missing in .env")
         return 1
 
     pool = await create_db_pool(settings.database_url)
@@ -100,20 +145,12 @@ async def main() -> int:
         cursor_sec = 0.0
 
         for idx, scene in enumerate(script.scenes):
-            model_id = "@cf/black-forest-labs/flux-2-klein-4b"
-            refs = [first_scene_bytes] if first_scene_bytes is not None else []
-            if refs:
-                model_id = "@cf/black-forest-labs/flux-2-klein-9b"
-
-            img_resp = await router.run_image(
-                ImageGenerationRequest(
-                    prompt=scene.image_prompt,
-                    width=768,
-                    height=1344,
-                    model=model_id,
-                    reference_images=refs,
-                ),
-                scope=niche,  # type: ignore[arg-type]
+            img_resp = await generate_scene_with_recovery(
+                router=router,
+                niche=niche,
+                scene_prompt=scene.image_prompt,
+                character_prompt=char_row["character_prompt"],
+                first_scene_bytes=first_scene_bytes,
             )
             if first_scene_bytes is None:
                 first_scene_bytes = img_resp.image_bytes
@@ -151,8 +188,6 @@ async def main() -> int:
         props_path.write_text(json.dumps(props_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
         print("[4/4] Assets + props.json ready!")
-        print("Now run:")
-        print("docker compose --profile workers run --rm video-worker node render.mjs --props /storage/jobs/first_ai_run/props.json --out /storage/renders/first_ai_video.mp4")
         return 0
     finally:
         await pool.close()

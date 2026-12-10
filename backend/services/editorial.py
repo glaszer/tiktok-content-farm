@@ -124,6 +124,7 @@ class EditorialEngine:
         system_prompt = (
             "You are a viral short-form TikTok director. Output ONLY valid JSON matching the exact schema. "
             "Girls characters must strictly be fictional adults (21+). Animals must be safe, zero harm. "
+            "In image_prompt, describe clean, wholesome, safe photographic scenes (avoid words like weapon, attack, laser beam, explosion, alien invasion, horror, scream, blood). "
             "Write punchy, high-retention 15-20s vertical scripts with 4 distinct visual scenes."
         )
         user_prompt = f"""
@@ -149,7 +150,7 @@ Return ONLY raw JSON with this exact structure:
       "action": "what happens",
       "lighting": "warm evening light",
       "environment": "cozy room",
-      "image_prompt": "detailed vertical 9:16 image prompt keeping {character_name} exact look",
+      "image_prompt": "detailed vertical 9:16 cozy cinematic photo keeping {character_name} exact look",
       "video_prompt": "motion description",
       "audio_instructions": "soft chime",
       "transition": "cut",
