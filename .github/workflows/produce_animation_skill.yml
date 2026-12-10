@@ -1,0 +1,59 @@
+name: Produce 3D Animation Skill (Three.js + HyperFrames)
+
+on:
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: "Style: low-poly, minecraft, kurzgesagt, breakdown, map-route, graph, dan-koe, minimalistic-graphics"
+        required: true
+        default: "low-poly"
+      topic:
+        description: "Animation story/topic"
+        required: true
+        default: "A loyal stray cat waiting at a glowing midnight train station in snow"
+
+jobs:
+  render-3d-skill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Claude Animation Skills (Three.js + GSAP + HyperFrames + Playwright)
+        run: |
+          pip install --no-cache-dir -e .
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          mkdir -p ~/.claude/skills
+          git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills.git /tmp/claude-animation-skills
+          cd /tmp/claude-animation-skills
+          chmod +x install.sh && ./install.sh
+
+      - name: Start Postgres
+        run: |
+          docker compose up -d postgres
+          sleep 5
+
+      - name: Generate Spec via claude-sonnet-5 & Render 3D Video
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          ANIM_SKILLS_DIR: /tmp/claude-animation-skills
+          STORAGE_ROOT: ${{ github.workspace }}/local_storage
+          DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
+          ALLOW_PAID_REQUESTS: "false"
+          TRIKLZ27_BASE_URL: https://triklz27.ru/v1
+          TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+        run: |
+          python scripts/run_animation_skill.py "${{ inputs.skill }}" "${{ inputs.topic }}"
+
+      - name: Upload Finished 3D Animation MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: animation-3d-mp4
+          path: local_storage/renders/*.mp4
