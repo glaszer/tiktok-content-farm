@@ -20,6 +20,14 @@ function escapeAssText(text) {
     .replace(/\r?\n/g, "\\N");
 }
 
+function resolveStoragePath(rawPath, storageRoot) {
+  if (!rawPath) return rawPath;
+  if (rawPath.startsWith("/storage/")) {
+    return path.join(storageRoot, rawPath.slice("/storage/".length));
+  }
+  return rawPath;
+}
+
 function buildAssSubtitles(props, outAssPath) {
   const header = `[Script Info]
 ScriptType: v4.00+
@@ -68,12 +76,14 @@ function main() {
     throw new Error("Usage: node render_fast.mjs --props <props.json> --out <out.mp4>");
   }
 
-  const props = JSON.parse(fs.readFileSync(process.argv[propsIdx + 1], "utf-8"));
+  const storageRoot = process.env.STORAGE_ROOT || "/storage";
+  const propsPath = resolveStoragePath(process.argv[propsIdx + 1], storageRoot);
+  const props = JSON.parse(fs.readFileSync(propsPath, "utf-8"));
   const finalOut = outIdx !== -1 && process.argv[outIdx + 1]
-    ? process.argv[outIdx + 1]
-    : "/storage/renders/fast_render.mp4";
+    ? resolveStoragePath(process.argv[outIdx + 1], storageRoot)
+    : path.join(storageRoot, "renders", "fast_render.mp4");
 
-  const workDir = "/storage/work_fast_render";
+  const workDir = path.join(storageRoot, "work_fast_render");
   fs.mkdirSync(workDir, { recursive: true });
   fs.mkdirSync(path.dirname(finalOut), { recursive: true });
 
@@ -84,19 +94,20 @@ function main() {
   const filterParts = [];
   const concatInputs = [];
 
+  // Без -loop 1: zoompan сам разворачивает 1 входной кадр ровно в d=frames кадров
   props.scenes.forEach((scene, idx) => {
     const frames = Math.max(30, Math.round(scene.durationSec * 30));
-    args.push("-loop", "1", "-t", String(scene.durationSec), "-i", scene.imageUrl);
+    args.push("-i", resolveStoragePath(scene.imageUrl, storageRoot));
     const zp = motionFilter(scene.motionPreset, frames);
     filterParts.push(
-      `[${idx}:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,${zp},setsar=1[v${idx}]`
+      `[${idx}:v]scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,${zp},setsar=1[v${idx}]`
     );
     concatInputs.push(`[v${idx}]`);
   });
 
   const audioInputIdx = props.scenes.length;
   if (props.audioUrl) {
-    args.push("-i", props.audioUrl);
+    args.push("-i", resolveStoragePath(props.audioUrl, storageRoot));
   } else {
     args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
   }

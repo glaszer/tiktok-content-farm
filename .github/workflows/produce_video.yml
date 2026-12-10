@@ -10,12 +10,12 @@ on:
       topic:
         description: "Video topic"
         required: true
-        default: "Miso the cat thinks the toaster is an alien spaceship"
+        default: "Miso the cat thinks the warm toaster is a cozy TV"
 
 jobs:
   build-and-render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
 
     steps:
       - name: Checkout repository
@@ -52,15 +52,14 @@ jobs:
           docker compose exec -T -e PYTHONPATH=/app control-plane \
             python scripts/generate_first_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
 
-      - name: Stop Kokoro and Render 9:16 MP4 via FFmpeg 2.5D
+      - name: Render 9:16 MP4 via native FFmpeg 2.5D
         run: |
           docker compose --profile workers stop kokoro-tts
-          docker run --rm \
-            -v "$PWD/local_storage:/storage" \
-            -v "$PWD/video-engine/ffmpeg:/app/ffmpeg" \
-            -w /app/ffmpeg \
-            public.ecr.aws/docker/library/node:22-bookworm-slim \
-            sh -c "apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-liberation && node render_fast.mjs --props /storage/jobs/first_ai_run/props.json --out /storage/renders/cloud_video.mp4"
+          sudo chmod -R 777 local_storage
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          STORAGE_ROOT="$PWD/local_storage" node video-engine/ffmpeg/render_fast.mjs \
+            --props /storage/jobs/first_ai_run/props.json \
+            --out /storage/renders/cloud_video.mp4
 
       - name: Upload Finished MP4
         uses: actions/upload-artifact@v4
