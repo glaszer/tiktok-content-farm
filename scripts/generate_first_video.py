@@ -17,9 +17,28 @@ from providers.triklz27.client import Triklz27Client
 from providers.tts.kokoro_client import KokoroTTSProvider
 
 
-def measure_wav_seconds(wav_bytes: bytes) -> float:
+def normalize_streamed_wav(wav_bytes: bytes) -> tuple[bytes, float]:
+    """Fix streaming 0xFFFFFFFF RIFF/data sizes from Kokoro and compute true duration."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-        return wf.getnframes() / float(wf.getframerate())
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        framerate = wf.getframerate()
+
+    data_marker = wav_bytes.find(b"data")
+    if data_marker == -1 or data_marker + 8 >= len(wav_bytes):
+        raise ValueError("Invalid WAV payload: missing data chunk.")
+
+    pcm_data = wav_bytes[data_marker + 8 :]
+    bytes_per_sec = channels * sampwidth * framerate
+    duration_sec = len(pcm_data) / float(bytes_per_sec)
+
+    out_buf = io.BytesIO()
+    with wave.open(out_buf, "wb") as out_wf:
+        out_wf.setnchannels(channels)
+        out_wf.setsampwidth(sampwidth)
+        out_wf.setframerate(framerate)
+        out_wf.writeframes(pcm_data)
+    return out_buf.getvalue(), duration_sec
 
 
 async def generate_scene_with_recovery(
@@ -69,7 +88,7 @@ async def generate_scene_with_recovery(
 
 async def main() -> int:
     niche = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("girls", "animals") else "animals"
-    topic = sys.argv[2] if len(sys.argv) > 2 else "A curious cat discovers a glowing toaster in a cozy kitchen"
+    topic = sys.argv[2] if len(sys.argv) > 2 else "A curious cat discovers a warm toaster in a cozy kitchen"
 
     settings = get_settings()
     if not settings.triklz27_api_key:
@@ -133,9 +152,11 @@ async def main() -> int:
             ),
             scope=niche,  # type: ignore[arg-type]
         )
+        fixed_wav_bytes, measured_sec = normalize_streamed_wav(tts_resp.audio_bytes)
         audio_path = job_dir / "voiceover.wav"
-        audio_path.write_bytes(tts_resp.audio_bytes)
-        total_audio_sec = max(8.0, measure_wav_seconds(tts_resp.audio_bytes))
+        audio_path.write_bytes(fixed_wav_bytes)
+        total_audio_sec = min(60.0, max(6.0, measured_sec))
+        print(f"  Voiceover duration: {measured_sec:.2f}s (target video: {total_audio_sec:.2f}s)")
 
         print(f"[3/4] Generating {len(script.scenes)} vertical 768x1344 scenes via Cloudflare FLUX.2 klein...")
         scene_props = []

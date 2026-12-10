@@ -83,6 +83,11 @@ function main() {
     ? resolveStoragePath(process.argv[outIdx + 1], storageRoot)
     : path.join(storageRoot, "renders", "fast_render.mp4");
 
+  const totalSec = (props.scenes || []).reduce((acc, s) => acc + Number(s.durationSec || 0), 0);
+  if (totalSec <= 0 || totalSec > 90) {
+    throw new Error(`Refusing invalid total video duration: ${totalSec}s`);
+  }
+
   const workDir = path.join(storageRoot, "work_fast_render");
   fs.mkdirSync(workDir, { recursive: true });
   fs.mkdirSync(path.dirname(finalOut), { recursive: true });
@@ -94,7 +99,6 @@ function main() {
   const filterParts = [];
   const concatInputs = [];
 
-  // Без -loop 1: zoompan сам разворачивает 1 входной кадр ровно в d=frames кадров
   props.scenes.forEach((scene, idx) => {
     const frames = Math.max(30, Math.round(scene.durationSec * 30));
     args.push("-i", resolveStoragePath(scene.imageUrl, storageRoot));
@@ -115,7 +119,7 @@ function main() {
   filterParts.push(
     `${concatInputs.join("")}concat=n=${props.scenes.length}:v=1:a=0[vcat]`,
     `[vcat]ass=${assPath}[vout]`,
-    `[${audioInputIdx}:a]apad,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`
+    `[${audioInputIdx}:a]apad=pad_dur=0.5,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`
   );
 
   args.push(
