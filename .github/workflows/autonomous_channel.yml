@@ -1,0 +1,70 @@
+name: Autonomous Channel Episode Producer
+
+on:
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Channel niche (animals or girls)"
+        required: true
+        default: "animals"
+      topic:
+        description: "Leave 'auto' for autonomous brainstorming, or enter custom topic"
+        required: true
+        default: "auto"
+
+jobs:
+  produce-channel-episode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & Claude Animation Skills (Three.js + HyperFrames)
+        run: |
+          pip install --no-cache-dir -e .
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          mkdir -p ~/.claude/skills
+          git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills.git /tmp/claude-animation-skills
+          cd /tmp/claude-animation-skills
+          chmod +x install.sh && ./install.sh
+
+      - name: Start Postgres and Kokoro TTS
+        run: |
+          mkdir -p local_storage
+          docker compose up -d postgres
+          docker compose --profile workers up -d kokoro-tts
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8880/v1/models >/dev/null; then
+              echo "Kokoro TTS is ready!"
+              break
+            fi
+            sleep 3
+          done
+
+      - name: Produce Branded Autonomous Episode
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          ANIM_SKILLS_DIR: /tmp/claude-animation-skills
+          STORAGE_ROOT: ${{ github.workspace }}/local_storage
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL || 'postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm' }}
+          ALLOW_PAID_REQUESTS: "false"
+          TRIKLZ27_BASE_URL: https://triklz27.ru/v1
+          TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+          KOKORO_BASE_URL: http://127.0.0.1:8880
+        run: |
+          python scripts/produce_autonomous.py "${{ inputs.niche }}" "${{ inputs.topic }}"
+
+      - name: Upload Finished Channel Episode + Director Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: channel-episode-mp4
+          path: |
+            local_storage/renders/*.mp4
+            local_storage/jobs/autonomous_run/director_plan.json
