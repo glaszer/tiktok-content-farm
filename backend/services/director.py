@@ -177,7 +177,7 @@ class DirectorEngine:
         )
 
         # Шлюз иногда отвечает пустым или не-JSON текстом: повторяем и показываем ответ в логе
-        attempts = ["claude-haiku-4-5", "claude-haiku-4-5", "deepseek-v4.1-flash-1017"]
+        attempts = ["claude-haiku-4-5", "claude-haiku-4-5", "claude-sonnet-5"]
         batch: IdeaBatchResponse | None = None
         for attempt, model in enumerate(attempts, start=1):
             resp = await self._router.run_text(

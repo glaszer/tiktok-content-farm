@@ -186,7 +186,7 @@ class EditorialEngine:
             '"caption":"short caption","hashtags":["#fyp","#viral"],"ai_disclosure_required":true}\n'
             'Return 4 scenes (~16s total). camera_movement in [zoom_in,zoom_out,pan_left,pan_right].'
         )
-        models_to_try = [model, "deepseek-v4.1-flash-1017"]
+        models_to_try = [model, "claude-sonnet-5"]
         last_error: Exception | None = None
 
         for attempt, active_model in enumerate(models_to_try, start=1):
@@ -195,7 +195,7 @@ class EditorialEngine:
                     prompt=base_prompt,
                     system_prompt=system_prompt,
                     model=active_model,
-                    max_tokens=1100,
+                    max_tokens=2500,
                     temperature=0.35 if attempt == 1 else 0.15,
                 ),
                 scope=niche,
