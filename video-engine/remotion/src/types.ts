@@ -24,4 +24,9 @@ export type StoryProps = {
   scenes: SceneAssetInput[];
   words: SubtitleWord[];
   audioUrl?: string;
+  timing?: {
+    fps: number;
+    totalFrames: number;
+    beats: { role: string; startFrame: number; endFrame: number; motion: Motion }[];
+  };
 };

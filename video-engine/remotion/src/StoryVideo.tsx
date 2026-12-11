@@ -33,13 +33,13 @@ const Shot: React.FC<{ scene: SceneAssetInput }> = ({ scene }) => {
   );
 };
 
-// Подписи по 1-3 слова. Активное слово подсвечивается цветом настроения.
+// Подписи по 2 слова, крупно, с чёрной обводкой. Активное слово подсвечивается цветом канала.
 const paginate = (words: SubtitleWord[]): SubtitleWord[][] => {
   const pages: SubtitleWord[][] = [];
   let page: SubtitleWord[] = [];
   for (const w of words) {
     const len = page.reduce((n, p) => n + p.text.length + 1, 0);
-    if (page.length === 3 || (page.length > 0 && len + w.text.length > 18)) {
+    if (page.length === 2 || (page.length > 0 && len + w.text.length > 16)) {
       pages.push(page);
       page = [];
     }
@@ -76,14 +76,16 @@ const Captions: React.FC<{ words: SubtitleWord[]; accent: string }> = ({ words, 
             key={`${w.startSec}-${w.text}`}
             style={{
               fontFamily: FONT,
-              fontSize: on ? 74 : 66,
+              fontSize: on ? 80 : 72,
               fontWeight: 900,
               textTransform: "uppercase",
               color: on ? "#09090B" : "#FFFFFF",
               backgroundColor: on ? accent : "transparent",
               padding: on ? "4px 14px" : "4px 4px",
               borderRadius: 12,
-              textShadow: on ? "none" : "0 6px 18px rgba(0,0,0,0.95), 0 0 4px #000",
+              textShadow: on ? "none" : "0 6px 18px rgba(0,0,0,0.95)",
+              WebkitTextStroke: on ? "0px" : "7px #000",
+              paintOrder: "stroke fill",
               lineHeight: 1.15,
             }}
           >

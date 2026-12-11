@@ -1,3 +1,4 @@
+import copy
 import json
 import random
 from datetime import date
@@ -7,11 +8,14 @@ import pytest
 from pydantic import ValidationError
 
 from backend.services.story import (
+    BEAT_COUNT,
+    BEAT_ROLES,
     CHANNEL_HANDLE,
     TEMPLATES,
     StoryScenario,
     build_props,
     build_timeline,
+    image_style,
     niche_for_day,
     parse_json_object,
     pick_track,
@@ -20,63 +24,95 @@ from backend.services.story import (
     template_for,
 )
 
-VALID = {
-    "title": "Night Visit",
-    "template_id": "night_visit",
-    "hook_text": "something moved at 3 am",
-    "beats": [
-        {"role": "hook", "duration_ratio": 0.25, "image_prompt": "a giant shadow rises behind a midnight blue curtain, cat freezing", "on_screen_text": "Something huge behind the curtain", "motion": "zoom_in"},
-        {"role": "setup", "duration_ratio": 0.25, "image_prompt": "the cat leans forward, eyes wide, amber lamp light on the floor", "on_screen_text": "Time to investigate", "motion": "pan_left"},
-        {"role": "twist", "duration_ratio": 0.25, "image_prompt": "the cat pounces, the giant turns out to be a flat cardboard cutout", "on_screen_text": "It was cardboard all along", "motion": "zoom_out"},
-        {"role": "payoff", "duration_ratio": 0.25, "image_prompt": "the cat sits proudly beside the cutout as a tiny night guard", "on_screen_text": "Dignity restored", "motion": "pan_right"},
-    ],
-}
+MOTIONS = ["zoom_in", "pan_left", "zoom_out", "pan_right"]
 
 
-def test_valid_scenario_parses_and_uppercases_hook():
-    s = StoryScenario.model_validate(VALID)
-    assert s.hook_text == "SOMETHING MOVED AT 3 AM"
+def make_valid() -> dict:
+    ratio = round(1.0 / BEAT_COUNT, 4)
+    beats = []
+    for i, role in enumerate(BEAT_ROLES):
+        beats.append(
+            {
+                "role": role,
+                "duration_ratio": ratio,
+                "image_prompt": f"a vertical frame number {i + 1}, cat near a giant shadow behind a curtain",
+                "on_screen_text": f"beat line {i + 1}",
+                "motion": MOTIONS[i % 4],
+            }
+        )
+    return {"title": "Night Visit", "template_id": "night_visit", "hook_text": "something moved at 3 am", "beats": beats}
 
 
-def test_wrong_beat_order_rejected():
-    bad = json.loads(json.dumps(VALID))
-    bad["beats"][1], bad["beats"][2] = bad["beats"][2], bad["beats"][1]
+def test_eight_beats_is_the_contract():
+    assert BEAT_COUNT == 8
+    assert len(BEAT_ROLES) == 8
+    s = StoryScenario.model_validate(make_valid())
+    assert len(s.beats) == 8
+
+
+def test_valid_scenario_uppercases_hook():
+    assert StoryScenario.model_validate(make_valid()).hook_text == "SOMETHING MOVED AT 3 AM"
+
+
+def test_four_beat_scenario_rejected():
+    bad = make_valid()
+    bad["beats"] = bad["beats"][:4]
+    with pytest.raises(ValidationError):
+        StoryScenario.model_validate(bad)
+
+
+def test_wrong_role_order_rejected():
+    bad = make_valid()
+    bad["beats"][1], bad["beats"][4] = bad["beats"][4], bad["beats"][1]
     with pytest.raises(ValidationError):
         StoryScenario.model_validate(bad)
 
 
 def test_ratios_must_sum_to_one():
-    bad = json.loads(json.dumps(VALID))
-    bad["beats"][0]["duration_ratio"] = 0.45
+    bad = make_valid()
+    bad["beats"][0]["duration_ratio"] = 0.2
     with pytest.raises(ValidationError):
         StoryScenario.model_validate(bad)
 
 
 def test_hook_longer_than_six_words_rejected():
-    bad = json.loads(json.dumps(VALID))
+    bad = make_valid()
     bad["hook_text"] = "one two three four five six seven"
     with pytest.raises(ValidationError):
         StoryScenario.model_validate(bad)
 
 
 def test_parse_json_handles_fences_and_prose():
-    raw = "Here you go:\n```json\n" + json.dumps(VALID) + "\n```\nEnjoy!"
+    raw = "Here you go:\n```json\n" + json.dumps(make_valid()) + "\n```\nEnjoy!"
     assert parse_json_object(raw)["title"] == "Night Visit"
     assert parse_json_object('noise {"a": 1} tail')["a"] == 1
 
 
 def test_parse_json_does_not_mangle_strings_with_commas():
-    raw = '{"text": "red, }tricky", "ok": true}'
-    assert parse_json_object(raw)["text"] == "red, }tricky"
+    assert parse_json_object('{"text": "red, }tricky", "ok": true}')["text"] == "red, }tricky"
 
 
 def test_timeline_covers_total_exactly():
-    s = StoryScenario.model_validate(VALID)
+    s = StoryScenario.model_validate(make_valid())
     spans = build_timeline(s.beats, 28.0)
+    assert len(spans) == 8
     assert spans[0][0] == 0.0
     assert spans[-1][1] == pytest.approx(28.0)
-    for (a, b), (c, _) in zip(spans, spans[1:]):
+    for (_, b), (c, _) in zip(spans, spans[1:]):
         assert b == c
+
+
+def test_each_beat_is_short_enough_for_fast_cuts():
+    s = StoryScenario.model_validate(make_valid())
+    spans = build_timeline(s.beats, 28.0)
+    assert all(b - a <= 4.0 for a, b in spans)
+
+
+def test_image_style_contains_channel_palette():
+    style = image_style("animals")
+    assert "#0B1020" in style and "#FDE047" in style and "#38BDF8" in style
+    assert "no text" in style
+    assert "#160D1C" in image_style("girls")
 
 
 def test_spread_words_stays_inside_window():
@@ -101,15 +137,14 @@ def test_auto_niche_alternates_between_publish_days():
     assert all(a != b for a, b in zip(niches, niches[1:]))
 
 
-def test_template_matches_niche_and_mood():
+def test_template_matches_niche():
     rng = random.Random(1)
-    t = template_for("girls", None, rng)
-    assert t in TEMPLATES["girls"]
+    assert template_for("girls", None, rng) in TEMPLATES["girls"]
     with pytest.raises(ValueError):
-        template_for("girls", "night_visit", rng)  # animals template
+        template_for("girls", "night_visit", rng)
 
 
-def test_every_template_has_a_mood_and_each_niche_has_handle():
+def test_every_template_has_mood_and_niche_has_handle():
     for niche, items in TEMPLATES.items():
         assert niche in CHANNEL_HANDLE
         assert len(items) >= 5
@@ -130,13 +165,13 @@ def test_pick_track_returns_audio_file(tmp_path: Path):
 
 
 def test_props_shape_matches_remotion_contract(tmp_path: Path):
-    s = StoryScenario.model_validate(VALID)
-    imgs = [tmp_path / f"b{i}.png" for i in range(4)]
+    s = StoryScenario.model_validate(make_valid())
+    imgs = [tmp_path / f"b{i}.png" for i in range(8)]
     music = tmp_path / "m.mp3"
     props = build_props(s, "animals", "tense", imgs, music, 28.0)
     assert props["handle"] == "@miso.afterdark"
     assert props["accentHex"] == "#38BDF8"
-    assert len(props["scenes"]) == 4
+    assert len(props["scenes"]) == 8
     assert props["scenes"][0]["motionPreset"] == "zoom_in"
     assert props["audioUrl"] == str(music)
     assert props["words"][0]["startSec"] == 0.0

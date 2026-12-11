@@ -23,10 +23,14 @@ from backend.config import get_settings
 from backend.database.migrate import apply_migrations
 from backend.database.pool import create_db_pool
 from backend.services.budget import BudgetController
+from backend.services.story_qa import qa_report
 from backend.services.story import (
-    MOOD_ACCENT,
-    NICHE_STYLE,
+    BEAT_COUNT,
+    BEAT_ROLES,
+    MAX_RATIO,
+    MIN_RATIO,
     StoryScenario,
+    image_style,
     build_props,
     niche_for_day,
     parse_json_object,
@@ -50,7 +54,8 @@ Renderer = Callable[[Path, Path, Path], None]
 
 
 def scenario_prompt(niche: str, template: dict[str, str]) -> str:
-    return f"""Write a 4-beat vertical short story (about {TARGET_SEC:.0f} seconds) for a TikTok channel.
+    roles = ", ".join(BEAT_ROLES)
+    return f"""Write a {BEAT_COUNT}-beat vertical short story (about {TARGET_SEC:.0f} seconds) for a TikTok channel.
 
 Template: {template['id']}
 Story idea: {template['idea']}
@@ -59,27 +64,26 @@ Mood: {template['mood']}
 Rules:
 - Fictional characters only. Adults only. No real people, no celebrities, no minors.
 - Animals are never hurt or frightened for real; tension is playful or mysterious.
-- Beat roles in order: hook, setup, twist, payoff. The hook must show a visual question in the first 3 seconds.
-- duration_ratio values are fractions of the total and must sum to 1.0 (each between 0.15 and 0.45).
-- hook_text: at most 6 words, uppercase is fine.
-- on_screen_text: at most 9 words per beat, plain language, no emojis.
-- image_prompt: one concrete vertical frame description (subject, action, setting, light), 20-60 words.
+- Exactly {BEAT_COUNT} beats, roles in this order: {roles}.
+- Beat 1 (hook) must be the most tense or curious frame: a visual question, mid-action. No establishing shot, no intro.
+- Beat {BEAT_COUNT} (payoff) echoes the hook, so the ending makes viewers rewatch.
+- Change the camera move often: vary motion across beats, do not repeat the same move twice in a row.
+- duration_ratio values must sum to 1.0, each between {MIN_RATIO} and {MAX_RATIO}.
+- hook_text: at most 6 words.
+- on_screen_text: at most 6 words per beat, plain language, no emojis.
+- image_prompt: one concrete vertical frame (subject, action, setting, light), 20-60 words. Visual style is added automatically.
 - motion: one of zoom_in, zoom_out, pan_left, pan_right.
-- The payoff should echo the hook, so the ending makes viewers rewatch.
 
-Return ONLY a JSON object with this shape:
+Return ONLY one JSON object:
 {{
   "title": "...",
   "template_id": "{template['id']}",
   "hook_text": "...",
   "beats": [
-    {{"role": "hook", "duration_ratio": 0.25, "image_prompt": "...", "on_screen_text": "...", "motion": "zoom_in"}},
-    {{"role": "setup", "duration_ratio": 0.25, "image_prompt": "...", "on_screen_text": "...", "motion": "pan_left"}},
-    {{"role": "twist", "duration_ratio": 0.25, "image_prompt": "...", "on_screen_text": "...", "motion": "zoom_out"}},
-    {{"role": "payoff", "duration_ratio": 0.25, "image_prompt": "...", "on_screen_text": "...", "motion": "pan_right"}}
+    {{"role": "hook", "duration_ratio": 0.12, "image_prompt": "...", "on_screen_text": "...", "motion": "zoom_in"}}
   ]
 }}
-Visual style is added automatically; do not repeat it. Niche: {niche}."""
+Repeat the beat object for every beat, following the role order above. Niche: {niche}."""
 
 
 async def generate_scenario(router: ModelRouter, niche: str, template: dict[str, str], attempts: int = 3) -> StoryScenario:
@@ -92,7 +96,7 @@ async def generate_scenario(router: ModelRouter, niche: str, template: dict[str,
                 prompt=prompt + note,
                 system_prompt="You write short, safe, viral vertical video scripts. Output ONLY one valid JSON object.",
                 model=SCENARIO_MODEL,
-                max_tokens=1400,
+                max_tokens=2600,
                 temperature=0.7 if attempt == 1 else 0.4,
             ),
             scope=niche,  # type: ignore[arg-type]
@@ -106,7 +110,7 @@ async def generate_scenario(router: ModelRouter, niche: str, template: dict[str,
 
 
 async def generate_frame(router: ModelRouter, niche: str, beat_prompt: str, job: Path, idx: int) -> Path:
-    prompts = [f"{beat_prompt}, {NICHE_STYLE[niche]}", f"{beat_prompt}, soft natural light, photorealistic"]
+    prompts = [f"{beat_prompt}, {image_style(niche)}", f"{beat_prompt}, soft natural light, photorealistic"]
     last: Exception | None = None
     for attempt, text in enumerate(prompts, start=1):
         try:
@@ -171,7 +175,12 @@ async def produce(
     final = renders / f"story_{niche}_{template['id']}_{stamp}.mp4"
     render(props_path, final, storage_root)
 
+    print("[QA] motion check (report only until the threshold is calibrated)")
+    qa = qa_report(final)
+    if not qa["passed"]:
+        print(f"  WARNING: {len(qa['freezes'])} still stretch(es), max {qa['max_freeze_sec']} s")
     manifest = {
+        "qa": qa,
         "niche": niche,
         "template_id": template["id"],
         "mood": mood,

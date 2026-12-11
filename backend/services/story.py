@@ -15,21 +15,40 @@ from pydantic import BaseModel, Field, field_validator
 Niche = Literal["girls", "animals"]
 Mood = Literal["tense", "warm", "playful", "dreamy", "comic"]
 Motion = Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]
+Role = Literal["hook", "setup", "escalate", "twist", "reaction", "payoff"]
 
-# Фиксированный визуальный хвост: одна оптика и палитра на весь канал,
-# чтобы разные сюжеты выглядели как один канал.
-NICHE_STYLE: dict[str, str] = {
-    "girls": (
-        "photorealistic vertical photo, 35mm lens, shallow depth of field, cinematic color grading, "
-        "adult woman in her twenties, fictional character, no text, no watermark"
-    ),
-    "animals": (
-        "photorealistic vertical photo, 35mm lens, shallow depth of field, cinematic color grading, "
-        "domestic cat, expressive eyes, no text, no watermark"
-    ),
-}
+BEAT_COUNT = 8
+# Роли по порядку: короткие биты (~3-4 с), первый бит — самый напряжённый кадр.
+BEAT_ROLES: list[str] = ["hook", "setup", "setup", "escalate", "twist", "reaction", "reaction", "payoff"]
+MIN_RATIO, MAX_RATIO = 0.06, 0.2
 
 CHANNEL_HANDLE: dict[str, str] = {"girls": "@elena.velvet", "animals": "@miso.afterdark"}
+
+# Палитры каналов из паспортов. Попадают в каждый кадр, чтобы каналы выглядели узнаваемо.
+CHANNEL_PALETTE: dict[str, dict[str, str]] = {
+    "animals": {"bg": "#0B1020", "primary": "#FDE047", "secondary": "#38BDF8"},
+    "girls": {"bg": "#160D1C", "primary": "#F472B6", "secondary": "#FDE68A"},
+}
+
+_STYLE_TAIL = (
+    "cinematic lighting, shallow depth of field, consistent color grade, "
+    "no text, no letters, no captions, no watermark"
+)
+
+NICHE_SUBJECT: dict[str, str] = {
+    "girls": "fictional adult woman in her twenties",
+    "animals": "domestic cat with expressive eyes",
+}
+
+
+def image_style(niche: str) -> str:
+    p = CHANNEL_PALETTE[niche]
+    return (
+        f"photorealistic vertical photo, 35mm lens, {NICHE_SUBJECT[niche]}, "
+        f"palette: deep {p['bg']} shadows, {p['primary']} accent light, {p['secondary']} highlights, "
+        f"{_STYLE_TAIL}"
+    )
+
 
 MOOD_ACCENT: dict[str, str] = {
     "tense": "#38BDF8",
@@ -59,10 +78,10 @@ TEMPLATES: dict[str, list[dict[str, str]]] = {
 
 
 class Beat(BaseModel):
-    role: Literal["hook", "setup", "twist", "payoff"]
-    duration_ratio: float = Field(ge=0.15, le=0.45)
+    role: Role
+    duration_ratio: float = Field(ge=MIN_RATIO, le=MAX_RATIO)
     image_prompt: str = Field(min_length=20, max_length=400)
-    on_screen_text: str = Field(min_length=3, max_length=120)
+    on_screen_text: str = Field(min_length=3, max_length=80)
     motion: Motion = "zoom_in"
 
 
@@ -70,7 +89,7 @@ class StoryScenario(BaseModel):
     title: str = Field(min_length=3, max_length=120)
     template_id: str
     hook_text: str = Field(min_length=3, max_length=60)
-    beats: list[Beat] = Field(min_length=4, max_length=4)
+    beats: list[Beat] = Field(min_length=BEAT_COUNT, max_length=BEAT_COUNT)
 
     @field_validator("hook_text")
     @classmethod
@@ -82,9 +101,9 @@ class StoryScenario(BaseModel):
     @field_validator("beats")
     @classmethod
     def roles_in_order(cls, beats: list[Beat]) -> list[Beat]:
-        expected = ["hook", "setup", "twist", "payoff"]
-        if [b.role for b in beats] != expected:
-            raise ValueError(f"beat roles must be {expected}")
+        roles = [b.role for b in beats]
+        if roles != BEAT_ROLES:
+            raise ValueError(f"beat roles must be {BEAT_ROLES}, got {roles}")
         total = sum(b.duration_ratio for b in beats)
         if not 0.95 <= total <= 1.05:
             raise ValueError(f"duration_ratio must sum to ~1.0, got {total:.2f}")
@@ -127,6 +146,24 @@ def spread_words(text: str, start: float, end: float, gap: float = 0.12) -> list
         {"text": w, "startSec": round(start + i * step, 3), "endSec": round(start + (i + 1) * step, 3)}
         for i, w in enumerate(words)
     ]
+
+
+def build_timing(beats: list[Beat], total_sec: float, fps: int = 30) -> dict[str, Any]:
+    """Тайминг в кадрах: один источник для видео, будущей музыки по битам и QA."""
+    spans = build_timeline(beats, total_sec)
+    return {
+        "fps": fps,
+        "totalFrames": round(total_sec * fps),
+        "beats": [
+            {
+                "role": beat.role,
+                "startFrame": round(start * fps),
+                "endFrame": round(end * fps),
+                "motion": beat.motion,
+            }
+            for beat, (start, end) in zip(beats, spans)
+        ],
+    }
 
 
 def pick_track(music_root: Path, mood: str, rng: random.Random) -> Path:
@@ -190,4 +227,5 @@ def build_props(
         "scenes": scenes,
         "words": words,
         "audioUrl": str(music_path),
+        "timing": build_timing(scenario.beats, total_sec),
     }
