@@ -33,9 +33,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U spud -d tiktok_farm"
           --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
+        env:
       DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
-      STORAGE_ROOT: ${{ runner.temp }}/storage
+      STORAGE_ROOT: ${{ github.workspace }}/local_storage
       TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -78,5 +78,5 @@ jobs:
         if: success()
         with:
           name: story-video-${{ github.run_id }}
-          path: ${{ runner.temp }}/storage/renders/*.mp4
+          path: local_storage/renders/*.mp4
           if-no-files-found: ignore
