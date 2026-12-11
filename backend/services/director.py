@@ -176,17 +176,31 @@ class DirectorEngine:
             '"watch_potential":13,"replay_potential":8,"share_potential":8,"story_clarity":9,"production_cost":4}}]}'
         )
 
-        resp = await self._router.run_text(
-            TextGenerationRequest(
-                prompt=prompt,
-                system_prompt="You are a creative TikTok channel showrunner. Output ONLY compact RFC 8259 JSON. Girls must be fictional adults 21+. Animals zero harm.",
-                model="claude-haiku-4-5",
-                max_tokens=1100,
-                temperature=0.65,
-            ),
-            scope=niche,
-        )
-        batch = IdeaBatchResponse.model_validate(_extract_json(resp.text))
+        # Шлюз иногда отвечает пустым или не-JSON текстом: повторяем и показываем ответ в логе
+        attempts = ["claude-haiku-4-5", "claude-haiku-4-5", "deepseek-v4.1-flash-1017"]
+        batch: IdeaBatchResponse | None = None
+        for attempt, model in enumerate(attempts, start=1):
+            resp = await self._router.run_text(
+                TextGenerationRequest(
+                    prompt=prompt,
+                    system_prompt="You are a creative TikTok channel showrunner. Output ONLY compact RFC 8259 JSON. Girls must be fictional adults 21+. Animals zero harm.",
+                    model=model,
+                    max_tokens=2000,
+                    temperature=0.65,
+                ),
+                scope=niche,
+            )
+            try:
+                batch = IdeaBatchResponse.model_validate(_extract_json(resp.text or ""))
+                break
+            except ValueError as err:  # JSONDecodeError и ValidationError
+                print(
+                    f"  [director retry {attempt}/{len(attempts)}] model={resp.model} "
+                    f"out_tokens={resp.output_tokens} error={type(err).__name__} "
+                    f"raw={(resp.text or '')[:400]!r}"
+                )
+        if batch is None:
+            raise RuntimeError("Director: no valid idea JSON from LLM, see raw responses above.")
 
         # Выбираем лучший недублирующийся сюжет
         recent_hashes = {compute_dedup_hash(niche, t, t) for t in recent_titles}
