@@ -24,13 +24,13 @@ class Triklz27Client:
         api_key: str,
         base_url: str = "https://triklz27.ru/v1",
         protocol: str = "openai",
-        timeout_sec: float = 180.0,
+        timeout_sec: float = 300.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._api_key = api_key.strip()
         self._base_url = base_url.rstrip("/")
         self._protocol = protocol
-        self._timeout = timeout_sec
+        self._timeout = httpx.Timeout(timeout_sec, connect=30.0, read=timeout_sec, write=60.0)
         self._transport = transport
 
     async def generate_text(self, req: TextGenerationRequest) -> TextGenerationResponse:
