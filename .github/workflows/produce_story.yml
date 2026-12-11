@@ -33,12 +33,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U spud -d tiktok_farm"
           --health-interval 5s --health-timeout 5s --health-retries 10
-        env:
+    env:
       DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
       STORAGE_ROOT: ${{ github.workspace }}/local_storage
-      TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,6 +69,10 @@ jobs:
           fi
 
       - name: Produce video
+        env:
+          TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: python scripts/produce_story.py ${{ steps.mode.outputs.args }} ${{ steps.mode.outputs.force }}
 
       - uses: actions/upload-artifact@v4
