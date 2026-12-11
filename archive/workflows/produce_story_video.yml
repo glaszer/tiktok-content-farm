@@ -1,0 +1,66 @@
+name: Produce Story Video (FLUX + Remotion)
+
+on:
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "Channel niche (animals or girls)"
+        required: true
+        default: "animals"
+      topic:
+        description: "'auto' or a custom topic"
+        required: true
+        default: "auto"
+
+jobs:
+  story:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install --no-cache-dir -e .
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          cd video-engine/remotion
+          npm install --no-audit --no-fund
+          npx remotion browser ensure
+          npm run build
+
+      - name: Start Postgres and Kokoro TTS
+        run: |
+          mkdir -p local_storage
+          docker compose up -d postgres
+          timeout 90 bash -c 'until docker exec tcf_postgres pg_isready -h 127.0.0.1 -U spud -d tiktok_farm; do sleep 2; done'
+          docker compose --profile workers up -d kokoro-tts
+          timeout 180 bash -c 'until curl -sf http://127.0.0.1:8880/v1/models >/dev/null; do sleep 3; done'
+
+      - name: Produce video
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          STORAGE_ROOT: ${{ github.workspace }}/local_storage
+          DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
+          ALLOW_PAID_REQUESTS: "false"
+          TRIKLZ27_BASE_URL: https://triklz27.ru/v1
+          TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KOKORO_BASE_URL: http://127.0.0.1:8880
+          REMOTION_AUTO_BROWSER: "1"
+        run: python scripts/generate_story_video.py "${{ inputs.niche }}" "${{ inputs.topic }}"
+
+      - name: Upload video, frames and reference
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-video
+          path: |
+            local_storage/renders/story_*.mp4
+            local_storage/jobs/story_run/
