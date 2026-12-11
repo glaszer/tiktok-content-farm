@@ -1,10 +1,8 @@
 import asyncio
-import html
 import io
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -15,8 +13,8 @@ from backend.database.migrate import apply_migrations
 from backend.database.pool import create_db_pool
 from backend.services.budget import BudgetController
 from backend.services.director import DirectorEngine
-from backend.services.editorial import EditorialEngine
-from providers.base import TTSRequest, TextGenerationRequest
+from backend.services.screenplay import ScreenplayEngine, ScreenplayStructure
+from providers.base import TTSRequest
 from providers.router import ModelRouter
 from providers.triklz27.client import Triklz27Client
 from providers.tts.kokoro_client import KokoroTTSProvider
@@ -39,342 +37,372 @@ def normalize_streamed_wav(wav_bytes: bytes) -> tuple[bytes, float]:
     return buf.getvalue(), dur
 
 
-def extract_json(raw: str) -> str:
-    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, flags=re.DOTALL)
-    if m:
-        return m.group(1)
-    s, e = raw.find("{"), raw.rfind("}")
-    return raw[s : e + 1] if s != -1 and e != -1 else raw
-
-
-def build_hyperframes_html(
+def build_cinecode_hyperframes_html(
     plan: object,
-    script: object,
+    screenplay: ScreenplayStructure,
     subtitles: list[dict[str, object]],
     total_sec: float,
-    visual_spec: dict[str, object],
 ) -> str:
     palette = plan.palette  # type: ignore[attr-defined]
     bg_hex = palette.get("bg_hex", "#0B1020")
     primary_hex = palette.get("primary_hex", "#FDE047")
     secondary_hex = palette.get("secondary_hex", "#38BDF8")
-    text_hex = palette.get("text_hex", "#FFFFFF")
     handle = plan.channel_handle  # type: ignore[attr-defined]
-    hook = html.escape(script.hook.upper())  # type: ignore[attr-defined]
+    hook = screenplay.hook_text.upper()
 
-    scenes_data = []
-    num_scenes = len(script.scenes)  # type: ignore[attr-defined]
-    per_scene = total_sec / max(1, num_scenes)
-
-    icons = visual_spec.get("icons", ["alert", "search", "run", "gift"])
-
-    for i, s in enumerate(script.scenes):  # type: ignore[attr-defined]
-        scenes_data.append(
-            {
-                "index": i + 1,
-                "start": round(i * per_scene, 2),
-                "duration": round(per_scene, 2),
-                "end": round((i + 1) * per_scene, 2),
-                "action": html.escape(s.action),
-                "icon": icons[i % len(icons)],
-            }
-        )
-
-    # Сериализуем данные для внедрения в GSAP
-    scenes_json = json.dumps(scenes_data, ensure_ascii=False)
-    subtitles_json = json.dumps(subtitles, ensure_ascii=False).replace("<", "\\u003c")
+    beats_json = json.dumps([b.model_dump() for b in screenplay.beats], ensure_ascii=False)
+    subtitles_json = json.dumps(subtitles, ensure_ascii=False)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>OpenMotion Video</title>
+  <title>CineCode OpenMotion Video</title>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
-    body {{ width: 1080px; height: 1920px; overflow: hidden; }}
-    #root {{
+    body {{
       width: 1080px;
       height: 1920px;
       overflow: hidden;
-      background: radial-gradient(circle at 30% 20%, {secondary_hex}22 0%, {bg_hex} 70%), {bg_hex};
+      background: #060913;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Liberation Sans", sans-serif;
-      color: {text_hex};
       position: relative;
     }}
-    /* Top Progress Bar */
+
+    /* 3D Viewport & CineCode Camera Rig */
+    #viewport {{
+      width: 1080px;
+      height: 1920px;
+      perspective: 1200px;
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }}
+    #camera-rig {{
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      transform-style: preserve-3d;
+      transform-origin: 50% 55%;
+    }}
+
+    /* Layer 1: Procedural Environment */
+    #env-layer {{
+      position: absolute;
+      inset: -120px;
+      background: radial-gradient(circle at 50% 25%, {secondary_hex}26 0%, {bg_hex} 65%);
+    }}
+    .wall-panel {{
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(90deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 2px, transparent 2px, transparent 80px);
+    }}
+    .window-frame {{
+      position: absolute;
+      top: 280px;
+      right: 120px;
+      width: 320px;
+      height: 520px;
+      border: 8px solid rgba(255,255,255,0.12);
+      border-radius: 24px;
+      background: linear-gradient(180deg, #13203b 0%, #080d1a 100%);
+      box-shadow: 0 0 80px {secondary_hex}33;
+      overflow: hidden;
+    }}
+    .moon {{
+      position: absolute;
+      top: 40px;
+      right: 50px;
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      background: #eef5ff;
+      box-shadow: 0 0 45px #c8e0ff;
+    }}
+    .floor {{
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 680px;
+      background: linear-gradient(180deg, #111728 0%, #090c14 100%);
+      border-top: 4px solid rgba(255,255,255,0.06);
+    }}
+
+    /* Layer 2: Animated Hero Character (Miso) */
+    #hero-character {{
+      position: absolute;
+      bottom: 480px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 620px;
+      height: 640px;
+      z-index: 10;
+    }}
+
+    /* Layer 3: Dynamic Cinematic Lighting */
+    #lighting-overlay {{
+      position: absolute;
+      inset: 0;
+      mix-blend-mode: screen;
+      pointer-events: none;
+      z-index: 15;
+      background: radial-gradient(circle at 50% 65%, {primary_hex}33 0%, transparent 60%);
+    }}
+
+    /* UI Overlay: Top Progress & Brand */
+    #ui-layer {{
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      pointer-events: none;
+    }}
     #progress-track {{
       position: absolute;
       top: 80px;
-      left: 60px;
-      right: 60px;
+      left: 64px;
+      right: 64px;
       height: 10px;
-      background: rgba(255, 255, 255, 0.15);
+      background: rgba(255,255,255,0.18);
       border-radius: 999px;
       overflow: hidden;
-      z-index: 50;
     }}
     #progress-bar {{
       width: 0%;
       height: 100%;
       background: {primary_hex};
-      border-radius: 999px;
     }}
-    /* Channel Handle Badge */
-    #channel-badge {{
+    #channel-tag {{
       position: absolute;
-      top: 120px;
-      left: 60px;
-      font-size: 32px;
+      top: 115px;
+      left: 64px;
+      font-size: 30px;
       font-weight: 800;
-      color: rgba(255, 255, 255, 0.6);
       letter-spacing: 2px;
-      z-index: 50;
+      color: rgba(255,255,255,0.7);
     }}
-    /* Hook Card */
-    #hook-container {{
+
+    /* Hook Headline */
+    #hook-banner {{
       position: absolute;
-      top: 220px;
-      left: 60px;
-      right: 60px;
+      top: 200px;
+      left: 64px;
+      right: 64px;
       text-align: center;
-      z-index: 50;
     }}
-    #hook-title {{
+    #hook-text {{
       display: inline-block;
-      font-size: 68px;
+      font-size: 66px;
       font-weight: 900;
       line-height: 1.1;
       text-transform: uppercase;
       color: {primary_hex};
-      text-shadow: 0 10px 30px rgba(0, 0, 0, 0.9);
-      padding: 10px 24px;
+      text-shadow: 0 8px 32px rgba(0,0,0,0.95);
     }}
-    /* Visual Stage */
-    #stage {{
-      position: absolute;
-      top: 480px;
-      left: 60px;
-      right: 60px;
-      height: 840px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      z-index: 20;
-    }}
-    .scene-card {{
-      position: absolute;
-      width: 820px;
-      height: 760px;
-      background: rgba(18, 22, 38, 0.85);
-      border: 3px solid {primary_hex};
-      border-radius: 48px;
-      box-shadow: 0 30px 100px {primary_hex}33;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 36px;
-      padding: 48px;
-      opacity: 0;
-      transform: scale(0.85) translateY(60px);
-    }}
-    .scene-part-badge {{
-      font-size: 26px;
-      font-weight: 900;
-      letter-spacing: 4px;
-      color: {primary_hex};
-      text-transform: uppercase;
-    }}
-    .scene-icon-wrap {{
-      width: 260px;
-      height: 260px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-    }}
-    .scene-text {{
-      font-size: 48px;
-      font-weight: 900;
-      text-align: center;
-      line-height: 1.2;
-      color: #FFFFFF;
-    }}
-    .sound-bars {{
-      display: flex;
-      gap: 10px;
-      align-items: flex-end;
-      height: 48px;
-    }}
-    .sound-bar {{
-      width: 10px;
-      height: 18px;
-      background: {primary_hex};
-      border-radius: 99px;
-    }}
-    /* Dynamic Kinetic Captions */
+
+    /* Kinetic Subtitles (CapCut style) */
     #captions-box {{
       position: absolute;
-      bottom: 380px;
-      left: 60px;
-      right: 60px;
+      bottom: 340px;
+      left: 64px;
+      right: 64px;
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 14px 18px;
-      z-index: 50;
-      min-height: 160px;
+      gap: 12px 16px;
+      min-height: 140px;
+      text-align: center;
     }}
-    .caption-word {{
-      font-size: 64px;
+    .sub-word {{
+      font-size: 68px;
       font-weight: 900;
       text-transform: uppercase;
       color: #FFFFFF;
       padding: 4px 14px;
-      border-radius: 14px;
-      text-shadow: 0 6px 20px rgba(0, 0, 0, 0.95);
+      border-radius: 12px;
+      text-shadow: 0 6px 20px rgba(0,0,0,0.95);
     }}
-    .caption-line {{
-      position: absolute;
-      left: 0;
-      right: 0;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 14px 18px;
-      visibility: hidden;
-    }}
-    /* Particle canvas */
-    #particles-canvas {{
-      position: absolute;
-      inset: 0;
-      z-index: 5;
-      pointer-events: none;
+    .sub-word.pop {{
+      background: {primary_hex};
+      color: #09090B;
+      text-shadow: none;
+      transform: scale(1.08);
     }}
   </style>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 </head>
 <body>
-  <div id="root" data-composition-id="main" data-start="0" data-duration="{total_sec:.2f}" data-width="1080" data-height="1920">
-  <canvas id="particles-canvas" width="1080" height="1920"></canvas>
+  <div id="viewport">
+    <div id="camera-rig">
+      <div id="env-layer">
+        <div class="wall-panel"></div>
+        <div class="window-frame">
+          <div class="moon"></div>
+        </div>
+        <div class="floor"></div>
+      </div>
 
-  <div id="progress-track"><div id="progress-bar"></div></div>
-  <div id="channel-badge">{handle}</div>
+      <!-- Hero Character: Miso (Multi-part animated SVG) -->
+      <div id="hero-character">
+        <svg viewBox="0 0 500 520" width="100%" height="100%">
+          <defs>
+            <radialGradient id="bodyShade" cx="40%" cy="40%" r="60%">
+              <stop offset="0%" stopColor="#D4D9E2" />
+              <stop offset="100%" stopColor="#8A93A6" />
+            </radialGradient>
+            <radialGradient id="eyeAmber" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FFDE59" />
+              <stop offset="70%" stopColor="#FF914D" />
+              <stop offset="100%" stopColor="#B25000" />
+            </radialGradient>
+          </defs>
 
-  <div id="hook-container">
-    <div id="hook-title">{hook}</div>
+          <!-- Tail with dynamic wag -->
+          <path id="cat-tail" d="M120 440 C 60 420, 40 330, 80 290 C 95 275, 115 310, 95 340 C 75 370, 110 420, 150 440 Z" fill="#7C8597" />
+
+          <!-- Body -->
+          <ellipse id="cat-body" cx="250" cy="380" rx="145" ry="110" fill="url(#bodyShade)" />
+          <!-- Chest fluff -->
+          <ellipse cx="250" cy="350" rx="75" ry="65" fill="#E6EAF2" />
+
+          <!-- Paws -->
+          <ellipse cx="190" cy="460" rx="36" ry="24" fill="#BAC1D0" />
+          <ellipse cx="310" cy="460" rx="36" ry="24" fill="#BAC1D0" />
+
+          <!-- Head group (can tilt/bob) -->
+          <g id="cat-head">
+            <!-- Ears -->
+            <polygon id="ear-left" points="140,190 180,80 230,160" fill="#7C8597" />
+            <polygon points="155,175 185,105 215,155" fill="#FFB4C8" />
+            <polygon id="ear-right" points="360,190 320,80 270,160" fill="#7C8597" />
+            <polygon points="345,175 315,105 285,155" fill="#FFB4C8" />
+
+            <!-- Face oval -->
+            <ellipse cx="250" cy="220" rx="135" ry="105" fill="url(#bodyShade)" />
+
+            <!-- Big Copper-Amber Eyes -->
+            <g id="eyes-group">
+              <ellipse cx="195" cy="205" rx="28" ry="32" fill="url(#eyeAmber)" />
+              <ellipse id="pupil-left" cx="195" cy="205" rx="10" ry="24" fill="#1A1C23" />
+              <circle cx="188" cy="195" r="7" fill="#FFFFFF" />
+
+              <ellipse cx="305" cy="205" rx="28" ry="32" fill="url(#eyeAmber)" />
+              <ellipse id="pupil-right" cx="305" cy="205" rx="10" ry="24" fill="#1A1C23" />
+              <circle cx="298" cy="195" r="7" fill="#FFFFFF" />
+            </g>
+
+            <!-- Snout & Nose -->
+            <ellipse cx="250" cy="245" rx="34" ry="22" fill="#E6EAF2" />
+            <polygon points="250,240 242,232 258,232" fill="#FF8DA1" />
+            <path d="M250 240 L250 248 M250 248 Q242 254 234 250 M250 248 Q258 254 266 250" stroke="#5A6273" stroke-width="3" fill="none" stroke-linecap="round" />
+
+            <!-- Whiskers -->
+            <path d="M180 242 L110 236 M180 248 L105 252 M180 254 L115 268" stroke="#E6EAF2" stroke-width="2.5" stroke-linecap="round" />
+            <path d="M320 242 L390 236 M320 248 L395 252 M320 254 L385 268" stroke="#E6EAF2" stroke-width="2.5" stroke-linecap="round" />
+          </g>
+        </svg>
+      </div>
+
+      <div id="lighting-overlay"></div>
+    </div>
   </div>
 
-  <div id="stage"></div>
-
-  <div id="captions-box"></div>
+  <div id="ui-layer">
+    <div id="progress-track"><div id="progress-bar"></div></div>
+    <div id="channel-tag">{handle}</div>
+    <div id="hook-banner"><div id="hook-text">{hook}</div></div>
+    <div id="captions-box"></div>
   </div>
+
+  <audio id="audio" src="voiceover.wav" preload="auto"></audio>
 
   <script>
     const totalSec = {total_sec:.2f};
-    const scenes = {scenes_json};
+    const beats = {beats_json};
     const subtitles = {subtitles_json};
-    const primaryHex = "{primary_hex}";
-    const secondaryHex = "{secondary_hex}";
 
-    // 1. Рисуем карточки сцен
-    const stage = document.getElementById("stage");
-    scenes.forEach((s, idx) => {{
-      const card = document.createElement("div");
-      card.className = "scene-card";
-      card.id = `card-${{idx}}`;
-
-      let iconSvg = '';
-      if (s.icon === "search") {{
-        iconSvg = `<svg width="180" height="180" viewBox="0 0 24 24" fill="none" stroke="${{primaryHex}}" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>`;
-      }} else if (s.icon === "alert" || s.icon === "shock") {{
-        iconSvg = `<svg width="180" height="180" viewBox="0 0 24 24" fill="none" stroke="${{primaryHex}}" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
-      }} else if (s.icon === "run") {{
-        iconSvg = `<svg width="180" height="180" viewBox="0 0 24 24" fill="none" stroke="${{primaryHex}}" stroke-width="2.5" stroke-linecap="round"><path d="M13 4a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/><path d="m5 18 4-4 2 2 5-6"/><path d="M9 14 7 24"/><path d="m14 10 3 3 4-2"/></svg>`;
-      }} else {{
-        iconSvg = `<svg width="180" height="180" viewBox="0 0 24 24" fill="none" stroke="${{primaryHex}}" stroke-width="2.5" stroke-linecap="round"><path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4"/><path d="M4 6v12c0 1.1.9 2 2 2h14v-4"/><path d="M18 12a2 2 0 0 0-2 2c0 1.1.9 2 2 2h4v-4h-4z"/></svg>`;
-      }}
-
-      card.innerHTML = `
-        <div class="scene-part-badge">SCENE ${{s.index}} / ${{scenes.length}}</div>
-        <div class="scene-icon-wrap">${{iconSvg}}</div>
-        <div class="scene-text">${{s.action}}</div>
-        <div class="sound-bars">
-          ${{Array.from({{length: 12}}).map((_, b) => `<div class="sound-bar" style="height:${{14 + (b%5)*7}}px"></div>`).join("")}}
-        </div>
-      `;
-      stage.appendChild(card);
-    }});
-
-    // 2. Строим seekable GSAP таймлайн для HyperFrames
     const tl = gsap.timeline({{ paused: true }});
 
-    // Прогресс бар
+    // 1. Top progress bar
     tl.to("#progress-bar", {{ width: "100%", duration: totalSec, ease: "none" }}, 0);
 
-    // Анимация хука в начале
-    tl.from("#hook-title", {{ scale: 0.8, opacity: 0, duration: 0.4, ease: "back.out(2)" }}, 0);
-    tl.to("#hook-title", {{ opacity: 0, scale: 0.9, duration: 0.4 }}, 3.0);
+    // 2. Hook animation
+    tl.from("#hook-text", {{ scale: 0.8, opacity: 0, duration: 0.35, ease: "back.out(2)" }}, 0);
+    tl.to("#hook-text", {{ opacity: 0, scale: 0.9, duration: 0.35 }}, 2.8);
 
-    // Анимации карточек сцен
-    scenes.forEach((s, idx) => {{
-      const card = `#card-${{idx}}`;
-      tl.to(card, {{ opacity: 1, scale: 1, y: 0, duration: 0.45, ease: "power3.out" }}, s.start);
-      tl.to(card, {{ opacity: 0, scale: 1.08, y: -40, duration: 0.35, ease: "power2.in" }}, s.end - 0.35);
+    // 3. Continuous Organic Breathing & Tail Wag
+    gsap.to("#cat-body", {{ scaleY: 1.04, scaleX: 0.98, duration: 1.6, repeat: -1, yoyo: true, ease: "sine.inOut" }});
+    gsap.to("#cat-tail", {{ rotation: 12, transformOrigin: "120px 440px", duration: 1.2, repeat: -1, yoyo: true, ease: "sine.inOut" }});
+
+    // 4. CineCode Camera Choreography & Beat Storytelling
+    let curTime = 0.0;
+    beats.forEach((b, idx) => {{
+      const beatDur = totalSec * b.duration_ratio;
+
+      // CineCode Camera Rig movements
+      if (b.camera_move === "crash_zoom_dutch") {{
+        tl.to("#camera-rig", {{ scale: 1.18, rotationZ: -4, x: 20, y: -40, duration: 0.45, ease: "power3.out" }}, curTime);
+      }} else if (b.camera_move === "suspense_slow_dolly") {{
+        tl.to("#camera-rig", {{ scale: 1.26, rotationZ: 0, x: -30, y: -80, duration: beatDur, ease: "power1.inOut" }}, curTime);
+      }} else if (b.camera_move === "reaction_shake_whip") {{
+        // Shake sequence
+        tl.to("#camera-rig", {{ x: "+=35", duration: 0.08, repeat: 5, yoyo: true, ease: "none" }}, curTime);
+        tl.to("#camera-rig", {{ scale: 1.35, rotationZ: 5, y: -90, duration: 0.35, ease: "back.out(2.5)" }}, curTime + 0.4);
+      }} else {{ // hero_settle_wide
+        tl.to("#camera-rig", {{ scale: 1.05, rotationZ: 0, x: 0, y: 0, duration: 0.8, ease: "power2.out" }}, curTime);
+      }}
+
+      // Character expressions per beat
+      if (b.character_expression === "wide_pupil_shock") {{
+        tl.to(["#pupil-left", "#pupil-right"], {{ rx: 24, ry: 28, duration: 0.15 }}, curTime);
+        tl.to("#ear-left", {{ rotation: -18, transformOrigin: "180px 160px", duration: 0.2 }}, curTime);
+        tl.to("#ear-right", {{ rotation: 18, transformOrigin: "320px 160px", duration: 0.2 }}, curTime);
+      }} else if (b.character_expression === "sneaky_crouch") {{
+        tl.to("#hero-character", {{ y: 40, scaleX: 1.05, duration: 0.5 }}, curTime);
+      }} else if (b.character_expression === "smug_purr") {{
+        tl.to("#hero-character", {{ y: 0, scaleX: 1.0, duration: 0.5 }}, curTime);
+        tl.to(["#pupil-left", "#pupil-right"], {{ rx: 6, ry: 26, duration: 0.3 }}, curTime);
+      }}
+
+      // Lighting shifts per beat
+      if (b.lighting_mood === "flicker_suspense") {{
+        tl.to("#lighting-overlay", {{ opacity: 0.2, duration: 0.1, repeat: 3, yoyo: true }}, curTime);
+      }} else if (b.lighting_mood === "warm_burst") {{
+        tl.to("#lighting-overlay", {{ opacity: 0.85, duration: 0.2 }}, curTime);
+      }} else {{
+        tl.to("#lighting-overlay", {{ opacity: 0.5, duration: 0.5 }}, curTime);
+      }}
+
+      curTime += beatDur;
     }});
 
-    // Кинетические субтитры: DOM строится заранее, видимость задаётся tl.set,
-    // чтобы любой кадр корректно получался при перемотке
+    // 5. Kinetic Word-by-Word Subtitles
     const captionsBox = document.getElementById("captions-box");
-    subtitles.forEach((sub) => {{
+    subtitles.forEach((sub, sIdx) => {{
       const words = String(sub.text || "").trim().split(/\\s+/);
-      const step = Math.max(0.25, sub.endSec - sub.startSec) / words.length;
-      const line = document.createElement("div");
-      line.className = "caption-line";
-      captionsBox.appendChild(line);
-      tl.set(line, {{ visibility: "visible" }}, sub.startSec);
+      const span = Math.max(0.25, sub.endSec - sub.startSec);
+      const step = span / words.length;
 
-      words.forEach((w, wIdx) => {{
-        const el = document.createElement("span");
-        el.className = "caption-word";
-        el.textContent = w;
-        line.appendChild(el);
-        const at = sub.startSec + wIdx * step;
-        tl.set(el, {{ backgroundColor: primaryHex, color: "#09090B", textShadow: "none" }}, at);
-        tl.set(el, {{ backgroundColor: "transparent", color: "#FFFFFF", textShadow: "0 6px 20px rgba(0,0,0,0.95)" }}, at + step);
+      tl.call(() => {{
+        captionsBox.innerHTML = words.map((w, wIdx) => `<span class="sub-word" id="sw-${{sIdx}}-${{wIdx}}">${{w}}</span>`).join("");
+      }}, null, sub.startSec);
+
+      words.forEach((_, wIdx) => {{
+        const wordTime = sub.startSec + wIdx * step;
+        tl.call(() => {{
+          document.querySelectorAll(".sub-word").forEach(el => el.classList.remove("pop"));
+          const activeEl = document.getElementById(`sw-${{sIdx}}-${{wIdx}}`);
+          if (activeEl) activeEl.classList.add("pop");
+        }}, null, wordTime);
       }});
 
-      tl.set(line, {{ visibility: "hidden" }}, sub.endSec);
+      tl.call(() => {{
+        captionsBox.innerHTML = "";
+      }}, null, sub.endSec);
     }});
 
-    // 3. Частицы на Canvas
-    const canvas = document.getElementById("particles-canvas");
-    const ctx = canvas.getContext("2d");
-    const particles = Array.from({{ length: 36 }}).map((_, i) => ({{
-      x: (i * 97) % 1080,
-      y: (i * 131) % 1920,
-      radius: 3 + (i % 5) * 2,
-      speed: 1.2 + (i % 4) * 0.8
-    }}));
-
-    function drawParticles(progress) {{
-      ctx.clearRect(0, 0, 1080, 1920);
-      ctx.fillStyle = primaryHex;
-      particles.forEach(p => {{
-        const curY = (p.y - progress * totalSec * p.speed * 60 + 19200) % 1920;
-        ctx.globalAlpha = 0.22;
-        ctx.beginPath();
-        ctx.arc(p.x, curY, p.radius, 0, Math.PI * 2);
-        ctx.fill();
-      }});
-    }}
-
-    const clock = {{ p: 0 }};
-    tl.to(clock, {{ p: 1, duration: totalSec, ease: "none", onUpdate: () => drawParticles(clock.p) }}, 0);
-    drawParticles(0);
-
-    // Регистрируем таймлайн под data-composition-id
-    window.__timelines = window.__timelines || {{}};
-    window.__timelines["main"] = tl;
+    // Expose for HyperFrames
+    window.__timelines = [tl];
   </script>
 </body>
 </html>"""
@@ -419,7 +447,7 @@ async def main() -> int:
         router = ModelRouter(budget, [triklz], [], [kokoro])
 
         director = DirectorEngine(router)
-        print(f"[1/4] OpenMotion Director: Planning episode for {brand_row['channel_handle']}...")
+        print(f"[1/4] Director: Brainstorming story for {brand_row['channel_handle']}...")
         plan = await director.brainstorm_and_select(
             niche=niche,  # type: ignore[arg-type]
             brand_profile=dict(brand_row),
@@ -428,24 +456,26 @@ async def main() -> int:
             recent_titles=recent_titles,
             forced_topic=topic_arg,
         )
-        print(f"  Concept: '{plan.idea_title}' | Mood: {plan.mood} | Score: {plan.score_total}")
+        print(f"  Idea: '{plan.idea_title}' | Mood: {plan.mood} | Score: {plan.score_total}")
 
-        editorial = EditorialEngine(router)
-        script = await editorial.generate_script(
-            niche=niche,  # type: ignore[arg-type]
+        # 4-Beat Screenplay Engine
+        print("[2/4] Agent-Screenplay: Directing 4-beat retention structure & CineCode moves...")
+        screenplay_engine = ScreenplayEngine(router)
+        screenplay = await screenplay_engine.generate_beat_screenplay(
+            topic=plan.idea_title,
+            niche=niche,
             character_name=plan.character_name,
             character_prompt=plan.character_prompt,
-            topic=f"{plan.idea_title} — {plan.idea_concept}. Mood: {plan.mood}",
-            model="claude-haiku-4-5",
+            channel_handle=plan.channel_handle,
         )
 
         job_dir = storage_root / "jobs" / "openmotion_run"
         job_dir.mkdir(parents=True, exist_ok=True)
 
-        print("[2/4] Synthesizing Kokoro voiceover...")
+        print("[3/4] Synthesizing Kokoro voiceover...")
         voice = brand_row["voice_profile"].get("kokoro_voice", "am_adam")
         tts_resp = await router.run_tts(
-            TTSRequest(text=script.voiceover, voice=voice, speed=float(brand_row["voice_profile"].get("speed", 1.02))),
+            TTSRequest(text=screenplay.full_voiceover, voice=voice, speed=float(brand_row["voice_profile"].get("speed", 1.02))),
             scope=niche,  # type: ignore[arg-type]
         )
         fixed_wav, total_sec = normalize_streamed_wav(tts_resp.audio_bytes)
@@ -454,67 +484,45 @@ async def main() -> int:
         total_sec = min(40.0, max(8.0, total_sec))
         print(f"  Duration: {total_sec:.2f}s")
 
-        print("[3/4] Generating visual spec via claude-haiku-4-5 (fast JSON)...")
-        per_scene = total_sec / len(script.scenes)
+        # Subtitles
         subtitles = []
-        cursor = 0.0
-        for s in script.scenes:
-            subtitles.append(
-                {
-                    "text": s.spoken_line,
-                    "startSec": round(cursor + 0.1, 2),
-                    "endSec": round(cursor + per_scene - 0.1, 2),
-                }
-            )
-            cursor += per_scene
-
-        spec_prompt = f"""For a TikTok cartoon video about: "{plan.idea_title}" ({plan.mood}).
-Story beats: {[s.action for s in script.scenes]}
-Assign 1 icon keyword for each of the {len(script.scenes)} scenes from: ["alert", "search", "run", "box", "shock", "laugh"].
-Return ONLY JSON: {{"icons": ["alert", "search", "run", "box"]}}"""
-
-        spec_resp = await router.run_text(
-            TextGenerationRequest(
-                prompt=spec_prompt,
-                system_prompt="Return ONLY compact JSON.",
-                model="claude-haiku-4-5",
-                max_tokens=200,
-                temperature=0.2,
-            ),
-            scope=niche,  # type: ignore[arg-type]
-        )
-        try:
-            visual_spec = json.loads(extract_json(spec_resp.text))
-        except Exception:
-            visual_spec = {"icons": ["alert", "search", "run", "box"]}
+        cur_sec = 0.0
+        for b in screenplay.beats:
+            dur = total_sec * b.duration_ratio
+            subtitles.append({
+                "text": b.spoken_line,
+                "startSec": round(cur_sec + 0.1, 2),
+                "endSec": round(cur_sec + dur - 0.1, 2),
+            })
+            cur_sec += dur
 
         comp_dir = job_dir / "composition"
         comp_dir.mkdir(parents=True, exist_ok=True)
-        html_code = build_hyperframes_html(plan, script, subtitles, total_sec, visual_spec)
+        html_code = build_cinecode_hyperframes_html(plan, screenplay, subtitles, total_sec)
         (comp_dir / "index.html").write_text(html_code, encoding="utf-8")
         shutil.copy2(audio_path, comp_dir / "voiceover.wav")
 
-        print("[4/4] HyperFrames composition ready! Rendering deterministic MP4...")
+        print("[4/4] HyperFrames composition compiled! Rendering 1080x1920 MP4...")
         renders_dir = storage_root / "renders"
         renders_dir.mkdir(parents=True, exist_ok=True)
         raw_mp4 = comp_dir / "raw_hyperframes.mp4"
-        final_mp4 = renders_dir / f"openmotion_{niche}_{plan.skill_name}.mp4"
+        final_mp4 = renders_dir / f"openmotion_{niche}_cinecode.mp4"
 
-        # Рендеринг через HyperFrames CLI
         render_cmd = [
             "npx", "hyperframes", "render",
             str(comp_dir),
             "--output", str(raw_mp4),
             "--fps", "30",
+            "--width", "1080",
+            "--height", "1920",
         ]
         run_res = subprocess.run(render_cmd, capture_output=True, text=True)
-        print(run_res.stdout[-800:])
+        print(run_res.stdout[-600:])
         if run_res.returncode != 0:
-            print(f"HyperFrames stderr:\n{run_res.stderr[-800:]}")
-            raise RuntimeError(f"HyperFrames render failed with code {run_res.returncode}")
+            print(f"HyperFrames stderr:\n{run_res.stderr[-600:]}")
+            raise RuntimeError(f"HyperFrames render failed: {run_res.returncode}")
 
-        # Сведение с голосом Kokoro под стандарт -14 LUFS
-        print("  Multiplexing audio and normalizing -14 LUFS...")
+        # Сведение звука под -14 LUFS
         subprocess.run(
             [
                 "ffmpeg", "-y",
@@ -533,8 +541,7 @@ Return ONLY JSON: {{"icons": ["alert", "search", "run", "box"]}}"""
             check=True,
             capture_output=True,
         )
-
-        print(f"SUCCESS: OpenMotion episode ready -> {final_mp4} ({final_mp4.stat().st_size} bytes)")
+        print(f"SUCCESS: CineCode OpenMotion video ready -> {final_mp4} ({final_mp4.stat().st_size} bytes)")
         return 0
     finally:
         await pool.close()
