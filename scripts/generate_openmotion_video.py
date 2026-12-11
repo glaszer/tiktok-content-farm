@@ -1,4 +1,5 @@
 import asyncio
+import html
 import io
 import json
 import os
@@ -59,7 +60,7 @@ def build_hyperframes_html(
     secondary_hex = palette.get("secondary_hex", "#38BDF8")
     text_hex = palette.get("text_hex", "#FFFFFF")
     handle = plan.channel_handle  # type: ignore[attr-defined]
-    hook = script.hook.upper()  # type: ignore[attr-defined]
+    hook = html.escape(script.hook.upper())  # type: ignore[attr-defined]
 
     scenes_data = []
     num_scenes = len(script.scenes)  # type: ignore[attr-defined]
@@ -74,14 +75,14 @@ def build_hyperframes_html(
                 "start": round(i * per_scene, 2),
                 "duration": round(per_scene, 2),
                 "end": round((i + 1) * per_scene, 2),
-                "action": s.action,
+                "action": html.escape(s.action),
                 "icon": icons[i % len(icons)],
             }
         )
 
     # Сериализуем данные для внедрения в GSAP
     scenes_json = json.dumps(scenes_data, ensure_ascii=False)
-    subtitles_json = json.dumps(subtitles, ensure_ascii=False)
+    subtitles_json = json.dumps(subtitles, ensure_ascii=False).replace("<", "\\u003c")
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -90,11 +91,12 @@ def build_hyperframes_html(
   <title>OpenMotion Video</title>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
-    body {{
+    body {{ width: 1080px; height: 1920px; overflow: hidden; }}
+    #root {{
       width: 1080px;
       height: 1920px;
       overflow: hidden;
-      background: radial-gradient(circle at 30% 20%, {secondary_hex}22 0%, {bg_hex} 70%);
+      background: radial-gradient(circle at 30% 20%, {secondary_hex}22 0%, {bg_hex} 70%), {bg_hex};
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Liberation Sans", sans-serif;
       color: {text_hex};
       position: relative;
@@ -230,12 +232,16 @@ def build_hyperframes_html(
       padding: 4px 14px;
       border-radius: 14px;
       text-shadow: 0 6px 20px rgba(0, 0, 0, 0.95);
-      transition: none;
     }}
-    .caption-word.active {{
-      background: {primary_hex};
-      color: #09090B;
-      text-shadow: none;
+    .caption-line {{
+      position: absolute;
+      left: 0;
+      right: 0;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px 18px;
+      visibility: hidden;
     }}
     /* Particle canvas */
     #particles-canvas {{
@@ -248,6 +254,7 @@ def build_hyperframes_html(
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 </head>
 <body>
+  <div id="root" data-composition-id="main" data-start="0" data-duration="{total_sec:.2f}" data-width="1080" data-height="1920">
   <canvas id="particles-canvas" width="1080" height="1920"></canvas>
 
   <div id="progress-track"><div id="progress-bar"></div></div>
@@ -260,8 +267,7 @@ def build_hyperframes_html(
   <div id="stage"></div>
 
   <div id="captions-box"></div>
-
-  <audio id="audio" src="voiceover.wav" preload="auto"></audio>
+  </div>
 
   <script>
     const totalSec = {total_sec:.2f};
@@ -307,7 +313,7 @@ def build_hyperframes_html(
 
     // Анимация хука в начале
     tl.from("#hook-title", {{ scale: 0.8, opacity: 0, duration: 0.4, ease: "back.out(2)" }}, 0);
-    tl.to("#hook-title", {{ opacity: 0, scale: 0.9, duration: 0.4 }, 3.0);
+    tl.to("#hook-title", {{ opacity: 0, scale: 0.9, duration: 0.4 }}, 3.0);
 
     // Анимации карточек сцен
     scenes.forEach((s, idx) => {{
@@ -316,29 +322,28 @@ def build_hyperframes_html(
       tl.to(card, {{ opacity: 0, scale: 1.08, y: -40, duration: 0.35, ease: "power2.in" }}, s.end - 0.35);
     }});
 
-    // Кинетические субтитры
+    // Кинетические субтитры: DOM строится заранее, видимость задаётся tl.set,
+    // чтобы любой кадр корректно получался при перемотке
     const captionsBox = document.getElementById("captions-box");
-    subtitles.forEach((sub, sIdx) => {{
+    subtitles.forEach((sub) => {{
       const words = String(sub.text || "").trim().split(/\\s+/);
-      const span = Math.max(0.25, sub.endSec - sub.startSec);
-      const step = span / words.length;
+      const step = Math.max(0.25, sub.endSec - sub.startSec) / words.length;
+      const line = document.createElement("div");
+      line.className = "caption-line";
+      captionsBox.appendChild(line);
+      tl.set(line, {{ visibility: "visible" }}, sub.startSec);
 
-      tl.call(() => {{
-        captionsBox.innerHTML = words.map((w, wIdx) => `<span class="caption-word" id="sub-${{sIdx}}-${{wIdx}}">${{w}}</span>`).join("");
-      }}, null, sub.startSec);
-
-      words.forEach((_, wIdx) => {{
-        const wordTime = sub.startSec + wIdx * step;
-        tl.call(() => {{
-          document.querySelectorAll(".caption-word").forEach(el => el.classList.remove("active"));
-          const activeEl = document.getElementById(`sub-${{sIdx}}-${{wIdx}}`);
-          if (activeEl) activeEl.classList.add("active");
-        }}, null, wordTime);
+      words.forEach((w, wIdx) => {{
+        const el = document.createElement("span");
+        el.className = "caption-word";
+        el.textContent = w;
+        line.appendChild(el);
+        const at = sub.startSec + wIdx * step;
+        tl.set(el, {{ backgroundColor: primaryHex, color: "#09090B", textShadow: "none" }}, at);
+        tl.set(el, {{ backgroundColor: "transparent", color: "#FFFFFF", textShadow: "0 6px 20px rgba(0,0,0,0.95)" }}, at + step);
       }});
 
-      tl.call(() => {{
-        captionsBox.innerHTML = "";
-      }}, null, sub.endSec);
+      tl.set(line, {{ visibility: "hidden" }}, sub.endSec);
     }});
 
     // 3. Частицы на Canvas
@@ -363,12 +368,13 @@ def build_hyperframes_html(
       }});
     }}
 
-    tl.eventCallback("onUpdate", () => {{
-      drawParticles(tl.progress());
-    }});
+    const clock = {{ p: 0 }};
+    tl.to(clock, {{ p: 1, duration: totalSec, ease: "none", onUpdate: () => drawParticles(clock.p) }}, 0);
+    drawParticles(0);
 
-    // Экспортируем таймлайн в глобальную область видимости для HyperFrames
-    window.__timelines = [tl];
+    // Регистрируем таймлайн под data-composition-id
+    window.__timelines = window.__timelines || {{}};
+    window.__timelines["main"] = tl;
   </script>
 </body>
 </html>"""
@@ -500,8 +506,6 @@ Return ONLY JSON: {{"icons": ["alert", "search", "run", "box"]}}"""
             str(comp_dir),
             "--output", str(raw_mp4),
             "--fps", "30",
-            "--width", "1080",
-            "--height", "1920",
         ]
         run_res = subprocess.run(render_cmd, capture_output=True, text=True)
         print(run_res.stdout[-800:])

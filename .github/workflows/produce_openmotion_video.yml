@@ -35,11 +35,13 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
           npm install -g hyperframes@0.8.30
           npx playwright install --with-deps chromium
+          hyperframes browser ensure
 
       - name: Start Postgres and Kokoro TTS
         run: |
           mkdir -p local_storage
           docker compose up -d postgres
+          timeout 90 bash -c 'until docker compose exec -T postgres pg_isready -h 127.0.0.1 -U spud -d tiktok_farm; do sleep 2; done'
           docker compose --profile workers up -d kokoro-tts
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:8880/v1/models >/dev/null; then
