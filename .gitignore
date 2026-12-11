@@ -10,3 +10,5 @@ dist/
 *.mp4
 *.png
 *.wav
+video-engine/remotion/build/
+*.egg-info/

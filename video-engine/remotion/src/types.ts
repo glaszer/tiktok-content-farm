@@ -1,17 +1,11 @@
-export type TemplateId =
-  | "CinematicStory"
-  | "FastHookReveal"
-  | "CuteFunnyMoment"
-  | "PovStory"
-  | "TransformationBeforeAfter";
+export type Mood = "tense" | "warm" | "playful" | "dreamy" | "comic";
+export type Motion = "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
 
 export type SceneAssetInput = {
   sceneId: string;
   imageUrl: string;
-  videoUrl?: string;
   durationSec: number;
-  motionPreset: "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
-  captionLine?: string;
+  motionPreset: Motion;
 };
 
 export type SubtitleWord = {
@@ -20,29 +14,14 @@ export type SubtitleWord = {
   endSec: number;
 };
 
-export type TikTokVideoProps = {
-  templateId: TemplateId;
+export type StoryProps = {
   hookText: string;
-  niche: "girls" | "animals";
-  scenes: SceneAssetInput[];
-  subtitles: SubtitleWord[];
-  audioUrl?: string;
-  showSafeZones?: boolean;
-};
-
-export type MotionSceneItem = {
-  sceneId: string;
-  headline: string;
-  visualTag: "curious" | "shock" | "cozy" | "mystery" | "laugh";
+  handle: string;
   accentHex: string;
-  durationSec: number;
-};
-
-export type MotionGraphicsProps = {
-  hookText: string;
+  mood: Mood;
   niche: "girls" | "animals";
   durationSec: number;
-  scenes: MotionSceneItem[];
-  subtitles: SubtitleWord[];
+  scenes: SceneAssetInput[];
+  words: SubtitleWord[];
   audioUrl?: string;
 };

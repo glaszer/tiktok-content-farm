@@ -1,0 +1,82 @@
+name: Produce Story Video (FLUX + Remotion)
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # ежедневно; скрипт сам публикует раз в два дня
+  workflow_dispatch:
+    inputs:
+      niche:
+        description: "girls, animals or auto"
+        required: true
+        default: "auto"
+      template:
+        description: "template id or auto"
+        required: true
+        default: "auto"
+      force:
+        description: "ignore the every-two-days schedule"
+        type: boolean
+        default: false
+
+jobs:
+  story:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: spud
+          POSTGRES_PASSWORD: spud_local_pass
+          POSTGRES_DB: tiktok_farm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U spud -d tiktok_farm"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://spud:spud_local_pass@127.0.0.1:5432/tiktok_farm
+      STORAGE_ROOT: ${{ runner.temp }}/storage
+      TRIKLZ27_API_KEY: ${{ secrets.TRIKLZ27_API_KEY }}
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python deps
+        run: pip install -e .
+
+      - name: Remotion deps and bundle
+        working-directory: video-engine/remotion
+        run: |
+          npm ci --no-audit --no-fund
+          npx remotion browser ensure
+          npm run build
+
+      - name: Pick mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "args=auto auto" >> "$GITHUB_OUTPUT"
+            echo "force=" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=${{ inputs.niche }} ${{ inputs.template }}" >> "$GITHUB_OUTPUT"
+            echo "force=${{ inputs.force && '--force' || '' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Produce video
+        run: python scripts/produce_story.py ${{ steps.mode.outputs.args }} ${{ steps.mode.outputs.force }}
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: story-video-${{ github.run_id }}
+          path: ${{ runner.temp }}/storage/renders/*.mp4
+          if-no-files-found: ignore

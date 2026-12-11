@@ -1,91 +1,32 @@
 import React from "react";
 import { Composition } from "remotion";
-import { TikTokComposition } from "./TikTokComposition";
-import { MotionGraphicsScene } from "./MotionGraphicsScene";
-import { FableCustomScene, type FableProps } from "./FableCustomScene";
-import type { MotionGraphicsProps, TikTokVideoProps } from "./types";
+import { StoryVideo } from "./StoryVideo";
+import type { StoryProps } from "./types";
 
-const DEFAULT_PROPS: TikTokVideoProps = {
-  templateId: "CinematicStory",
-  hookText: "Default TikTok Hook",
+// Заглушка без внешних URL: рендер всегда получает реальные props из produce_story.py.
+const DEFAULT_PROPS: StoryProps = {
+  hookText: "STORY",
+  handle: "@channel",
+  accentHex: "#FDE047",
+  mood: "warm",
   niche: "animals",
-  scenes: [
-    {
-      sceneId: "scene-1",
-      imageUrl: "https://via.placeholder.com/1080x1920",
-      durationSec: 5,
-      motionPreset: "zoom_in",
-    },
-  ],
-  subtitles: [],
-  showSafeZones: false,
+  durationSec: 4,
+  scenes: [],
+  words: [],
 };
 
-const DEFAULT_MOTION_PROPS: MotionGraphicsProps = {
-  hookText: "Motion Graphics Studio",
-  niche: "animals",
-  durationSec: 12,
-  scenes: [
-    { sceneId: "s1", headline: "Loading Scene", visualTag: "curious", accentHex: "#FDE047", durationSec: 12 },
-  ],
-  subtitles: [],
-};
-
-const DEFAULT_FABLE_PROPS: FableProps = {
-  hookText: "Fable Motion",
-  durationSec: 12,
-  subtitles: [],
-};
-
-export const RemotionRoot: React.FC = () => {
-  return (
-    <>
-      <Composition
-        id="TikTokVertical9x16"
-        component={TikTokComposition as unknown as React.ComponentType<Record<string, unknown>>}
-        width={1080}
-        height={1920}
-        fps={30}
-        durationInFrames={300}
-        defaultProps={DEFAULT_PROPS}
-        calculateMetadata={({ props }) => {
-          const typed = props as unknown as TikTokVideoProps;
-          const totalSec = (typed.scenes || []).reduce((acc, s) => acc + s.durationSec, 0);
-          return {
-            durationInFrames: Math.max(30, Math.round(totalSec * 30)),
-          };
-        }}
-      />
-      <Composition
-        id="MotionGraphics9x16"
-        component={MotionGraphicsScene as unknown as React.ComponentType<Record<string, unknown>>}
-        width={1080}
-        height={1920}
-        fps={30}
-        durationInFrames={360}
-        defaultProps={DEFAULT_MOTION_PROPS}
-        calculateMetadata={({ props }) => {
-          const typed = props as unknown as MotionGraphicsProps;
-          return {
-            durationInFrames: Math.max(60, Math.round((typed.durationSec || 12) * 30)),
-          };
-        }}
-      />
-      <Composition
-        id="FableCustom9x16"
-        component={FableCustomScene as unknown as React.ComponentType<Record<string, unknown>>}
-        width={1080}
-        height={1920}
-        fps={30}
-        durationInFrames={360}
-        defaultProps={DEFAULT_FABLE_PROPS}
-        calculateMetadata={({ props }) => {
-          const typed = props as unknown as FableProps;
-          return {
-            durationInFrames: Math.max(60, Math.round((typed.durationSec || 12) * 30)),
-          };
-        }}
-      />
-    </>
-  );
-};
+export const RemotionRoot: React.FC = () => (
+  <Composition
+    id="StoryVideo9x16"
+    component={StoryVideo as unknown as React.ComponentType<Record<string, unknown>>}
+    width={1080}
+    height={1920}
+    fps={30}
+    durationInFrames={120}
+    defaultProps={DEFAULT_PROPS as unknown as Record<string, unknown>}
+    calculateMetadata={({ props }) => {
+      const typed = props as unknown as StoryProps;
+      return { durationInFrames: Math.max(30, Math.round((typed.durationSec || 4) * 30)) };
+    }}
+  />
+);
